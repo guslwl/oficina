@@ -164,6 +164,8 @@ fn verify_order_items_and_status_transitions(
             quantity: 4,
             unit_price_cents: 6_000,
             discount_cents: Some(0),
+            parent_item_id: None,
+            parent_item_index: None,
         },
     )?;
     assert_eq!(after_add.items.len(), 3);
@@ -179,6 +181,8 @@ fn verify_order_items_and_status_transitions(
             quantity: 4,
             unit_price_cents: 6_500,
             discount_cents: Some(1_000),
+            parent_item_id: None,
+            parent_item_index: None,
         },
     )?;
     assert_eq!(after_item_update.totals.total_cents, 55_500);
@@ -203,6 +207,7 @@ fn verify_order_items_and_status_transitions(
             discount_cents: 2_000,
             footer_notes: Some("Garantia de 90 dias para mão de obra.".to_string()),
             due_at: Some("2026-12-10".to_string()),
+            items: None,
         },
     )?;
     assert_eq!(
@@ -223,7 +228,7 @@ fn end_to_end_workshop_workflow_in_memory_and_json_roundtrips() -> TestResult {
     let mut conn = open_in_memory_db()?;
 
     let user_version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    assert_eq!(user_version, 1);
+    assert_eq!(user_version, 2);
 
     let fk_enabled: i64 = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
     assert_eq!(fk_enabled, 1);
@@ -247,6 +252,8 @@ fn end_to_end_workshop_workflow_in_memory_and_json_roundtrips() -> TestResult {
                     quantity: 1,
                     unit_price_cents: 25_000,
                     discount_cents: Some(1_000),
+                    parent_item_id: None,
+                    parent_item_index: None,
                 },
                 ServiceOrderItemInput {
                     kind: ServiceOrderItemKind::Part,
@@ -254,6 +261,8 @@ fn end_to_end_workshop_workflow_in_memory_and_json_roundtrips() -> TestResult {
                     quantity: 2,
                     unit_price_cents: 4_500,
                     discount_cents: Some(500),
+                    parent_item_id: None,
+                    parent_item_index: None,
                 },
             ],
         },
@@ -338,6 +347,8 @@ fn plate_uniqueness_and_soft_delete_archival_guards() -> TestResult {
                 quantity: 1,
                 unit_price_cents: 12_000,
                 discount_cents: Some(0),
+                parent_item_id: None,
+                parent_item_index: None,
             }],
         },
     )?;
@@ -474,6 +485,8 @@ fn file_backed_wal_persistence_and_cascade_delete() -> TestResult {
                     quantity: 1,
                     unit_price_cents: 15_000,
                     discount_cents: Some(0),
+                    parent_item_id: None,
+                    parent_item_index: None,
                 }],
             },
         )?;

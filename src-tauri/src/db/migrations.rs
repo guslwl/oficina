@@ -1,4 +1,4 @@
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 pub const MIGRATION_V1_SQL: &str = r"
 CREATE TABLE IF NOT EXISTS clients (
@@ -96,4 +96,12 @@ INSERT OR IGNORE INTO workshop_settings (
     NULL,
     strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 );
+";
+
+pub const MIGRATION_V2_SQL: &str = r"
+ALTER TABLE service_order_items
+    ADD COLUMN parent_item_id INTEGER REFERENCES service_order_items(id) ON DELETE CASCADE;
+
+CREATE INDEX IF NOT EXISTS idx_service_order_items_parent_item_id
+    ON service_order_items(parent_item_id);
 ";

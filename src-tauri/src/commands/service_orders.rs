@@ -13,7 +13,7 @@ use crate::error::{AppError, AppResult};
 use crate::models::service_order::{
     CreateServiceOrderInput, ServiceOrder, ServiceOrderDetail, ServiceOrderItem,
     ServiceOrderItemInput, ServiceOrderItemKind, ServiceOrderListItem, ServiceOrderStatus,
-    UpdateServiceOrderInput, compute_service_order_totals,
+    UpdateServiceOrderInput, ValidatedServiceOrderItemInput, compute_service_order_totals,
 };
 
 fn parse_status(raw: &str) -> rusqlite::Result<ServiceOrderStatus> {
@@ -47,15 +47,16 @@ fn row_to_service_order(row: &Row<'_>) -> rusqlite::Result<ServiceOrder> {
 }
 
 fn row_to_service_order_item(row: &Row<'_>) -> rusqlite::Result<ServiceOrderItem> {
-    let kind_str: String = row.get(2)?;
+    let kind_str: String = row.get(3)?;
     Ok(ServiceOrderItem {
         id: row.get(0)?,
         service_order_id: row.get(1)?,
+        parent_item_id: row.get(2)?,
         kind: parse_item_kind(&kind_str)?,
-        description: row.get(3)?,
-        quantity: row.get(4)?,
-        unit_price_cents: row.get(5)?,
-        discount_cents: row.get(6)?,
+        description: row.get(4)?,
+        quantity: row.get(5)?,
+        unit_price_cents: row.get(6)?,
+        discount_cents: row.get(7)?,
     })
 }
 
@@ -81,7 +82,7 @@ fn verify_active_vehicle_and_client(conn: &Connection, vehicle_id: i64) -> AppRe
 
 fn fetch_items_for_order(conn: &Connection, order_id: i64) -> AppResult<Vec<ServiceOrderItem>> {
     let mut stmt = conn.prepare(
-        "SELECT id, service_order_id, kind, description, quantity, unit_price_cents, discount_cents
+        "SELECT id, service_order_id, parent_item_id, kind, description, quantity, unit_price_cents, discount_cents
          FROM service_order_items
          WHERE service_order_id = ?1
          ORDER BY id ASC",
@@ -120,7 +121,7 @@ fn load_items_by_order(
         .collect::<Vec<_>>()
         .join(", ");
     let items_sql = format!(
-        "SELECT id, service_order_id, kind, description, quantity, unit_price_cents, discount_cents
+        "SELECT id, service_order_id, parent_item_id, kind, description, quantity, unit_price_cents, discount_cents
          FROM service_order_items
          WHERE service_order_id IN ({placeholders})
          ORDER BY id ASC"
@@ -357,6 +358,66 @@ fn get_active_service_order_row(conn: &Connection, id: i64) -> AppResult<Service
     .ok_or_else(|| AppError::not_found("Ordem de serviço não encontrada."))
 }
 
+fn verify_parent_service_item(
+    conn: &Connection,
+    service_order_id: i64,
+    parent_item_id: i64,
+) -> AppResult<()> {
+    let valid: bool = conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1
+            FROM service_order_items
+            WHERE id = ?1 AND service_order_id = ?2 AND kind = 'service'
+        )",
+        params![parent_item_id, service_order_id],
+        |row| row.get(0),
+    )?;
+    if !valid {
+        return Err(AppError::validation(
+            "parentItemId",
+            "Serviço pai não encontrado nesta ordem de serviço.",
+        ));
+    }
+    Ok(())
+}
+
+fn insert_order_items(
+    tx: &Connection,
+    order_id: i64,
+    items: &[ValidatedServiceOrderItemInput],
+) -> AppResult<()> {
+    let mut inserted_ids = Vec::with_capacity(items.len());
+    for item in items {
+        let resolved_parent_id = if let Some(parent_idx) = item.parent_item_index {
+            Some(*inserted_ids.get(parent_idx).ok_or_else(|| {
+                AppError::validation("parentItemIndex", "O serviço vinculado à peça é inválido.")
+            })?)
+        } else {
+            if let Some(pid) = item.parent_item_id {
+                verify_parent_service_item(tx, order_id, pid)?;
+            }
+            item.parent_item_id
+        };
+
+        tx.execute(
+            "INSERT INTO service_order_items (
+                service_order_id, parent_item_id, kind, description, quantity, unit_price_cents, discount_cents
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                order_id,
+                resolved_parent_id,
+                item.kind.as_str(),
+                item.description,
+                item.quantity,
+                item.unit_price_cents,
+                item.discount_cents,
+            ],
+        )?;
+        inserted_ids.push(tx.last_insert_rowid());
+    }
+    Ok(())
+}
+
 pub fn create_service_order_db(
     conn: &mut Connection,
     input: CreateServiceOrderInput,
@@ -381,21 +442,7 @@ pub fn create_service_order_db(
     )?;
 
     let order_id = tx.last_insert_rowid();
-    for item in validated.items {
-        tx.execute(
-            "INSERT INTO service_order_items (
-                service_order_id, kind, description, quantity, unit_price_cents, discount_cents
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                order_id,
-                item.kind.as_str(),
-                item.description,
-                item.quantity,
-                item.unit_price_cents,
-                item.discount_cents,
-            ],
-        )?;
-    }
+    insert_order_items(&tx, order_id, &validated.items)?;
 
     let detail = get_service_order_detail_db(&tx, order_id)?;
     tx.commit()?;
@@ -443,6 +490,14 @@ pub fn update_service_order_db(
 
     if affected == 0 {
         return Err(AppError::not_found("Ordem de serviço não encontrada."));
+    }
+
+    if let Some(new_items) = validated.items {
+        tx.execute(
+            "DELETE FROM service_order_items WHERE service_order_id = ?1",
+            [id],
+        )?;
+        insert_order_items(&tx, id, &new_items)?;
     }
 
     let detail = get_service_order_detail_db(&tx, id)?;
@@ -501,13 +556,17 @@ pub fn add_service_order_item_db(
     let tx = conn.transaction()?;
 
     let _existing = get_active_service_order_row(&tx, service_order_id)?;
+    if let Some(pid) = validated.parent_item_id {
+        verify_parent_service_item(&tx, service_order_id, pid)?;
+    }
 
     tx.execute(
         "INSERT INTO service_order_items (
-            service_order_id, kind, description, quantity, unit_price_cents, discount_cents
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            service_order_id, parent_item_id, kind, description, quantity, unit_price_cents, discount_cents
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             service_order_id,
+            validated.parent_item_id,
             validated.kind.as_str(),
             validated.description,
             validated.quantity,
@@ -558,15 +617,42 @@ pub fn update_service_order_item_db(
         ));
     };
 
+    if validated.parent_item_id == Some(item_id) {
+        return Err(AppError::validation(
+            "parentItemId",
+            "Um item não pode ser vinculado a si mesmo.",
+        ));
+    }
+
+    if validated.kind == ServiceOrderItemKind::Part {
+        let has_children: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM service_order_items WHERE parent_item_id = ?1)",
+            [item_id],
+            |row| row.get(0),
+        )?;
+        if has_children {
+            return Err(AppError::validation(
+                "kind",
+                "Não é possível alterar para peça um serviço que possui peças vinculadas.",
+            ));
+        }
+    }
+
+    if let Some(pid) = validated.parent_item_id {
+        verify_parent_service_item(&tx, service_order_id, pid)?;
+    }
+
     tx.execute(
         "UPDATE service_order_items
-         SET kind = ?1,
-             description = ?2,
-             quantity = ?3,
-             unit_price_cents = ?4,
-             discount_cents = ?5
-         WHERE id = ?6",
+         SET parent_item_id = ?1,
+             kind = ?2,
+             description = ?3,
+             quantity = ?4,
+             unit_price_cents = ?5,
+             discount_cents = ?6
+         WHERE id = ?7",
         params![
+            validated.parent_item_id,
             validated.kind.as_str(),
             validated.description,
             validated.quantity,
@@ -769,6 +855,8 @@ mod tests {
                     quantity: 1,
                     unit_price_cents: 20_000,
                     discount_cents: Some(0),
+                    parent_item_id: None,
+                    parent_item_index: None,
                 }],
             },
         )?;
@@ -793,6 +881,7 @@ mod tests {
                 discount_cents: 500,
                 footer_notes: Some("Garantia de 90 dias".to_string()),
                 due_at: None,
+                items: None,
             },
         )?;
         assert_eq!(
@@ -811,6 +900,7 @@ mod tests {
                 discount_cents: 500,
                 footer_notes: None,
                 due_at: None,
+                items: None,
             },
         )?;
         assert!(reopened.order.completed_at.is_none());
@@ -826,6 +916,7 @@ mod tests {
                 discount_cents: 500,
                 footer_notes: None,
                 due_at: None,
+                items: None,
             },
         )?;
         assert!(recompleted.order.completed_at.is_some());
@@ -857,6 +948,8 @@ mod tests {
                     quantity: 1,
                     unit_price_cents: 20_000,
                     discount_cents: Some(0),
+                    parent_item_id: None,
+                    parent_item_index: None,
                 }],
             },
         )?;
@@ -874,6 +967,8 @@ mod tests {
                 quantity: 1,
                 unit_price_cents: 5_000,
                 discount_cents: Some(500),
+                parent_item_id: None,
+                parent_item_index: None,
             },
         )?;
         assert_ne!(added.order.updated_at, "2020-01-01T00:00:00.000Z");
@@ -894,6 +989,8 @@ mod tests {
                 quantity: 2,
                 unit_price_cents: 5_000,
                 discount_cents: Some(0),
+                parent_item_id: None,
+                parent_item_index: None,
             },
         )?;
         assert_ne!(updated_item.order.updated_at, "2020-01-01T00:00:00.000Z");
@@ -943,6 +1040,8 @@ mod tests {
                         quantity: 1,
                         unit_price_cents: i64::MAX,
                         discount_cents: None,
+                        parent_item_id: None,
+                        parent_item_index: None,
                     },
                     ServiceOrderItemInput {
                         kind: ServiceOrderItemKind::Part,
@@ -950,6 +1049,8 @@ mod tests {
                         quantity: 1,
                         unit_price_cents: 1,
                         discount_cents: None,
+                        parent_item_id: None,
+                        parent_item_index: None,
                     },
                 ],
             },
@@ -959,6 +1060,180 @@ mod tests {
         let order_count: i64 =
             conn.query_row("SELECT COUNT(*) FROM service_orders", [], |row| row.get(0))?;
         assert_eq!(order_count, 0);
+
+        Ok(())
+    }
+
+    #[test]
+    fn grouped_services_and_parts_link_persist_update_and_cascade() -> AppResult<()> {
+        let mut conn = open_in_memory_db()?;
+        let vehicle_id = setup_vehicle(&conn)?;
+
+        let created = create_service_order_db(
+            &mut conn,
+            CreateServiceOrderInput {
+                vehicle_id,
+                description: "Revisão agrupada".to_string(),
+                diagnosis: None,
+                discount_cents: Some(0),
+                footer_notes: None,
+                due_at: None,
+                items: vec![
+                    ServiceOrderItemInput {
+                        kind: ServiceOrderItemKind::Service,
+                        description: "Troca de óleo".to_string(),
+                        quantity: 1,
+                        unit_price_cents: 12_000,
+                        discount_cents: Some(0),
+                        parent_item_id: None,
+                        parent_item_index: None,
+                    },
+                    ServiceOrderItemInput {
+                        kind: ServiceOrderItemKind::Part,
+                        description: "Óleo 5W30".to_string(),
+                        quantity: 4,
+                        unit_price_cents: 4_500,
+                        discount_cents: Some(0),
+                        parent_item_id: None,
+                        parent_item_index: Some(0),
+                    },
+                    ServiceOrderItemInput {
+                        kind: ServiceOrderItemKind::Part,
+                        description: "Palheta avulsa".to_string(),
+                        quantity: 1,
+                        unit_price_cents: 6_000,
+                        discount_cents: Some(0),
+                        parent_item_id: None,
+                        parent_item_index: None,
+                    },
+                ],
+            },
+        )?;
+
+        assert_eq!(created.items.len(), 3);
+        let svc_id = created.items[0].id;
+        assert_eq!(created.items[0].parent_item_id, None);
+        assert_eq!(created.items[1].parent_item_id, Some(svc_id));
+        assert_eq!(created.items[2].parent_item_id, None);
+        assert_eq!(created.totals.services_total_cents, 12_000);
+        assert_eq!(created.totals.parts_total_cents, 24_000);
+        assert_eq!(created.totals.total_cents, 36_000);
+
+        // Atomic update replacing items with new grouping
+        let updated = update_service_order_db(
+            &mut conn,
+            created.order.id,
+            UpdateServiceOrderInput {
+                vehicle_id: None,
+                status: ServiceOrderStatus::InProgress,
+                description: "Revisão agrupada v2".to_string(),
+                diagnosis: None,
+                discount_cents: 1_000,
+                footer_notes: None,
+                due_at: None,
+                items: Some(vec![
+                    ServiceOrderItemInput {
+                        kind: ServiceOrderItemKind::Service,
+                        description: "Revisão de freios".to_string(),
+                        quantity: 1,
+                        unit_price_cents: 18_000,
+                        discount_cents: Some(2_000),
+                        parent_item_id: None,
+                        parent_item_index: None,
+                    },
+                    ServiceOrderItemInput {
+                        kind: ServiceOrderItemKind::Part,
+                        description: "Jogo de pastilhas".to_string(),
+                        quantity: 1,
+                        unit_price_cents: 14_000,
+                        discount_cents: Some(0),
+                        parent_item_id: None,
+                        parent_item_index: Some(0),
+                    },
+                ]),
+            },
+        )?;
+        assert_eq!(updated.items.len(), 2);
+        let new_svc_id = updated.items[0].id;
+        assert_eq!(updated.items[1].parent_item_id, Some(new_svc_id));
+        assert_eq!(updated.totals.total_cents, 29_000);
+
+        Ok(())
+    }
+
+    #[test]
+    fn grouped_items_validate_parent_and_cascade_on_remove() -> AppResult<()> {
+        let mut conn = open_in_memory_db()?;
+        let vehicle_id = setup_vehicle(&conn)?;
+
+        let created = create_service_order_db(
+            &mut conn,
+            CreateServiceOrderInput {
+                vehicle_id,
+                description: "OS parent validation".to_string(),
+                diagnosis: None,
+                discount_cents: Some(0),
+                footer_notes: None,
+                due_at: None,
+                items: vec![
+                    ServiceOrderItemInput {
+                        kind: ServiceOrderItemKind::Service,
+                        description: "Revisão de freios".to_string(),
+                        quantity: 1,
+                        unit_price_cents: 18_000,
+                        discount_cents: Some(0),
+                        parent_item_id: None,
+                        parent_item_index: None,
+                    },
+                    ServiceOrderItemInput {
+                        kind: ServiceOrderItemKind::Part,
+                        description: "Jogo de pastilhas".to_string(),
+                        quantity: 1,
+                        unit_price_cents: 14_000,
+                        discount_cents: Some(0),
+                        parent_item_id: None,
+                        parent_item_index: Some(0),
+                    },
+                ],
+            },
+        )?;
+        let svc_id = created.items[0].id;
+
+        // Invalid parent_item_id (non-existent or service having parent) is rejected
+        let bad_parent = add_service_order_item_db(
+            &mut conn,
+            created.order.id,
+            ServiceOrderItemInput {
+                kind: ServiceOrderItemKind::Part,
+                description: "Peça órfã".to_string(),
+                quantity: 1,
+                unit_price_cents: 1_000,
+                discount_cents: None,
+                parent_item_id: Some(999_999),
+                parent_item_index: None,
+            },
+        );
+        assert!(bad_parent.is_err());
+
+        let svc_with_parent = add_service_order_item_db(
+            &mut conn,
+            created.order.id,
+            ServiceOrderItemInput {
+                kind: ServiceOrderItemKind::Service,
+                description: "Serviço filho inválido".to_string(),
+                quantity: 1,
+                unit_price_cents: 1_000,
+                discount_cents: None,
+                parent_item_id: Some(svc_id),
+                parent_item_index: None,
+            },
+        );
+        assert!(svc_with_parent.is_err());
+
+        // Removing parent service cascades to linked parts
+        let after_remove = remove_service_order_item_db(&mut conn, svc_id)?;
+        assert_eq!(after_remove.items.len(), 0);
+        assert_eq!(after_remove.totals.total_cents, 0);
 
         Ok(())
     }

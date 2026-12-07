@@ -5,7 +5,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use crate::error::AppResult;
-use migrations::{CURRENT_SCHEMA_VERSION, MIGRATION_V1_SQL};
+use migrations::{CURRENT_SCHEMA_VERSION, MIGRATION_V1_SQL, MIGRATION_V2_SQL};
 
 pub fn open_db(path: &Path) -> AppResult<Connection> {
     let mut conn = Connection::open(path)?;
@@ -35,8 +35,11 @@ pub fn run_migrations(conn: &mut Connection) -> AppResult<()> {
         let tx = conn.transaction()?;
         if current_version < 1 {
             tx.execute_batch(MIGRATION_V1_SQL)?;
-            tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
         }
+        if current_version < 2 {
+            tx.execute_batch(MIGRATION_V2_SQL)?;
+        }
+        tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
         tx.commit()?;
     }
 
@@ -64,7 +67,7 @@ mod tests {
         let mut conn = open_in_memory_db()?;
 
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        assert_eq!(version, 1);
+        assert_eq!(version, 2);
 
         let fk_enabled: i64 = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
         assert_eq!(fk_enabled, 1);
@@ -123,6 +126,7 @@ mod tests {
                 &[
                     "id",
                     "service_order_id",
+                    "parent_item_id",
                     "kind",
                     "description",
                     "quantity",
@@ -165,7 +169,72 @@ mod tests {
         // Idempotent re-run
         run_migrations(&mut conn)?;
         let version_after: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        assert_eq!(version_after, 1);
+        assert_eq!(version_after, 2);
+
+        Ok(())
+    }
+
+    #[test]
+    fn migrates_v1_database_to_v2_and_cascades_parent_item_deletion() -> AppResult<()> {
+        let mut conn = Connection::open_in_memory()?;
+        configure_connection(&conn)?;
+        conn.execute_batch(MIGRATION_V1_SQL)?;
+        conn.pragma_update(None, "user_version", 1u32)?;
+
+        conn.execute(
+            "INSERT INTO clients (name, phone) VALUES ('João', '11999990000')",
+            [],
+        )?;
+        let client_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO vehicles (client_id, plate, brand, model) VALUES (?1, 'ABC1D23', 'VW', 'Gol')",
+            [client_id],
+        )?;
+        let vehicle_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO service_orders (vehicle_id, description) VALUES (?1, 'Revisão')",
+            [vehicle_id],
+        )?;
+        let order_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO service_order_items (service_order_id, kind, description, quantity, unit_price_cents, discount_cents)
+             VALUES (?1, 'service', 'Serviço legado v1', 1, 10000, 0)",
+            [order_id],
+        )?;
+        let legacy_service_id = conn.last_insert_rowid();
+
+        run_migrations(&mut conn)?;
+
+        let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        assert_eq!(version, 2);
+
+        let cols = table_columns(&conn, "service_order_items")?;
+        assert!(cols.contains("parent_item_id"));
+
+        let legacy_parent: Option<i64> = conn.query_row(
+            "SELECT parent_item_id FROM service_order_items WHERE id = ?1",
+            [legacy_service_id],
+            |row| row.get(0),
+        )?;
+        assert!(legacy_parent.is_none());
+
+        // Insert child part linked to legacy service and verify ON DELETE CASCADE
+        conn.execute(
+            "INSERT INTO service_order_items (service_order_id, parent_item_id, kind, description, quantity, unit_price_cents, discount_cents)
+             VALUES (?1, ?2, 'part', 'Peça vinculada', 2, 5000, 0)",
+            rusqlite::params![order_id, legacy_service_id],
+        )?;
+
+        conn.execute(
+            "DELETE FROM service_order_items WHERE id = ?1",
+            [legacy_service_id],
+        )?;
+        let remaining: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM service_order_items WHERE service_order_id = ?1",
+            [order_id],
+            |row| row.get(0),
+        )?;
+        assert_eq!(remaining, 0);
 
         Ok(())
     }

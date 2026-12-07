@@ -2,6 +2,7 @@ import { Archive, Pencil, Plus, Search } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { listClients } from "../api/clients";
 import { archiveVehicle, createVehicle, listVehicles, updateVehicle } from "../api/vehicles";
+import { ClientComboBox } from "../components/clients/ClientComboBox";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Modal } from "../components/ui/Modal";
@@ -77,11 +78,19 @@ export function VehiclesPage() {
     setEditingVehicle(null);
     setForm({
       ...EMPTY_FORM,
-      clientId: clients[0] ? String(clients[0].id) : "",
+      clientId: "",
     });
     setFormError(null);
     setFieldErrors({});
     setFormOpen(true);
+  }
+
+  function handleInlineClientCreated(client: Client) {
+    setClients((prev) =>
+      [...prev.filter((c) => c.id !== client.id), client].sort((a, b) =>
+        a.name.localeCompare(b.name, "pt-BR"),
+      ),
+    );
   }
 
   function openEditModal(vehicle: VehicleWithClient) {
@@ -343,30 +352,25 @@ export function VehiclesPage() {
             </div>
           ) : null}
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="vehicle-client-select" className="text-sm font-medium text-slate-700">
-              Cliente *
-            </label>
-            <select
-              id="vehicle-client-select"
-              value={form.clientId}
-              onChange={(e) => setForm((prev) => ({ ...prev, clientId: e.target.value }))}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
-              required
-            >
-              <option value="">Selecione um cliente...</option>
-              {clients.map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.name}
-                </option>
-              ))}
-            </select>
-            {fieldErrors.clientId ? (
-              <p className="text-xs font-medium text-red-600" role="alert">
-                {fieldErrors.clientId}
-              </p>
-            ) : null}
-          </div>
+          <ClientComboBox
+            id="vehicle-client-select"
+            label="Cliente *"
+            required
+            clients={clients}
+            value={form.clientId}
+            onChange={(clientId) => {
+              setForm((prev) => ({ ...prev, clientId }));
+              setFieldErrors((prev) => {
+                if (!prev.clientId) {
+                  return prev;
+                }
+                const { clientId: _removed, ...rest } = prev;
+                return rest;
+              });
+            }}
+            onClientCreated={handleInlineClientCreated}
+            error={fieldErrors.clientId}
+          />
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Input

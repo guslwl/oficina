@@ -2,6 +2,7 @@ import type { ServiceOrderDetail } from "../../types/serviceOrder";
 import type { WorkshopSettings } from "../../types/settings";
 import { formatDate, formatDateTime, formatPlate } from "../../utils/format";
 import { computeLineNetCents, formatCurrencyCents } from "../../utils/money";
+import { groupOrderItems } from "../serviceOrders/serviceOrderDraft";
 import { STATUS_LABELS } from "../ui/Badge";
 
 export interface ServiceOrderPrintViewProps {
@@ -14,6 +15,7 @@ const DEFAULT_LEGAL_NAME = "Oficina Mecânica (Razão Social não configurada)";
 export function ServiceOrderPrintView({ detail, workshop }: ServiceOrderPrintViewProps) {
   const { order, vehicle, client, items, totals } = detail;
   const legalName = workshop.legalName.trim() || DEFAULT_LEGAL_NAME;
+  const { serviceGroups, standaloneParts } = groupOrderItems(items);
 
   return (
     <article className="print-sheet rounded-lg border border-slate-300 bg-white p-6 text-slate-900 shadow-xs">
@@ -129,27 +131,48 @@ export function ServiceOrderPrintView({ detail, workshop }: ServiceOrderPrintVie
                   </td>
                 </tr>
               ) : (
-                items.map((item) => {
-                  const netCents = computeLineNetCents(item);
-                  return (
-                    <tr key={item.id}>
-                      <td className="px-3 py-2 font-medium text-slate-700">
-                        {item.kind === "service" ? "Serviço" : "Peça"}
-                      </td>
-                      <td className="px-3 py-2 text-slate-900">{item.description}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{item.quantity}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">
-                        {formatCurrencyCents(item.unitPriceCents)}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-slate-600">
-                        {formatCurrencyCents(item.discountCents)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-medium tabular-nums text-slate-900">
-                        {formatCurrencyCents(netCents)}
-                      </td>
-                    </tr>
-                  );
-                })
+                <>
+                  {serviceGroups.map(({ service, parts }, idx) => (
+                    <PrintServiceGroupRows
+                      key={service.id}
+                      index={idx + 1}
+                      service={service}
+                      parts={parts}
+                    />
+                  ))}
+                  {standaloneParts.length > 0 ? (
+                    <>
+                      {serviceGroups.length > 0 ? (
+                        <tr className="bg-slate-50/40">
+                          <td
+                            colSpan={6}
+                            className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+                          >
+                            Peças avulsas
+                          </td>
+                        </tr>
+                      ) : null}
+                      {standaloneParts.map((part) => (
+                        <tr key={part.id}>
+                          <td className="px-3 py-2 font-medium text-slate-700">Peça</td>
+                          <td className="px-3 py-2 text-slate-900">
+                            <span>{part.description}</span>
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">{part.quantity}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {formatCurrencyCents(part.unitPriceCents)}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-slate-600">
+                            {formatCurrencyCents(part.discountCents)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-medium tabular-nums text-slate-900">
+                            {formatCurrencyCents(computeLineNetCents(part))}
+                          </td>
+                        </tr>
+                      ))}
+                    </>
+                  ) : null}
+                </>
               )}
             </tbody>
           </table>
@@ -206,5 +229,58 @@ export function ServiceOrderPrintView({ detail, workshop }: ServiceOrderPrintVie
         </div>
       </footer>
     </article>
+  );
+}
+
+interface PrintServiceGroupRowsProps {
+  index: number;
+  service: ServiceOrderDetail["items"][number];
+  parts: ServiceOrderDetail["items"];
+}
+
+function PrintServiceGroupRows({ index, service, parts }: PrintServiceGroupRowsProps) {
+  return (
+    <>
+      <tr className="bg-slate-50/70">
+        <td className="px-3 py-2 font-medium text-slate-700">Serviço</td>
+        <td className="px-3 py-2 text-slate-900">
+          <span className="mr-1.5 font-mono text-slate-500">{index}.</span>
+          <span className="font-semibold text-slate-900">{service.description}</span>
+        </td>
+        <td className="px-3 py-2 text-right tabular-nums">{service.quantity}</td>
+        <td className="px-3 py-2 text-right tabular-nums">
+          {formatCurrencyCents(service.unitPriceCents)}
+        </td>
+        <td className="px-3 py-2 text-right tabular-nums text-slate-600">
+          {formatCurrencyCents(service.discountCents)}
+        </td>
+        <td className="px-3 py-2 text-right font-medium tabular-nums text-slate-900">
+          {formatCurrencyCents(computeLineNetCents(service))}
+        </td>
+      </tr>
+      {parts.map((part) => (
+        <tr key={part.id}>
+          <td className="px-3 py-2 font-medium text-slate-600">Peça</td>
+          <td className="px-3 py-2 text-slate-700">
+            <span className="inline-flex items-center gap-1.5 pl-4">
+              <span aria-hidden="true" className="text-slate-400">
+                ↳
+              </span>
+              <span>{part.description}</span>
+            </span>
+          </td>
+          <td className="px-3 py-2 text-right tabular-nums">{part.quantity}</td>
+          <td className="px-3 py-2 text-right tabular-nums">
+            {formatCurrencyCents(part.unitPriceCents)}
+          </td>
+          <td className="px-3 py-2 text-right tabular-nums text-slate-600">
+            {formatCurrencyCents(part.discountCents)}
+          </td>
+          <td className="px-3 py-2 text-right font-medium tabular-nums text-slate-900">
+            {formatCurrencyCents(computeLineNetCents(part))}
+          </td>
+        </tr>
+      ))}
+    </>
   );
 }

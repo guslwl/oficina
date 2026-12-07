@@ -1,50 +1,40 @@
-import { Archive, Pencil, Plus, Printer, Search, Trash2 } from "lucide-react";
+import { Archive, Pencil, Plus, Printer, Search } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { listClients } from "../api/clients";
 import {
-  addServiceOrderItem,
   archiveServiceOrder,
   createServiceOrder,
   getServiceOrderDetail,
   listServiceOrders,
-  removeServiceOrderItem,
   updateServiceOrder,
-  updateServiceOrderItem,
 } from "../api/serviceOrders";
 import { listVehicles } from "../api/vehicles";
+import { ServiceOrderItemsEditor } from "../components/serviceOrders/ServiceOrderItemsEditor";
+import {
+  computeDraftTotals,
+  createInitialDraftItemsState,
+  type DraftItemsState,
+  draftStateToItemInputs,
+  itemsToDraftState,
+} from "../components/serviceOrders/serviceOrderDraft";
 import { ServiceOrderStatusBadge, STATUS_LABELS } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Modal } from "../components/ui/Modal";
+import { VehicleComboBox } from "../components/vehicles/VehicleComboBox";
+import type { Client } from "../types/client";
 import { AppError } from "../types/error";
 import type {
   ServiceOrderDetail,
-  ServiceOrderItem,
-  ServiceOrderItemInput,
-  ServiceOrderItemKind,
   ServiceOrderListItem,
   ServiceOrderStatus,
 } from "../types/serviceOrder";
 import type { VehicleWithClient } from "../types/vehicle";
 import { formatDateTime, formatPlate, toOptionalTrimmed } from "../utils/format";
-import {
-  centsToInputValue,
-  computeLineNetCents,
-  computeServiceOrderTotals,
-  formatCurrencyCents,
-  parseCurrencyToCents,
-} from "../utils/money";
+import { centsToInputValue, formatCurrencyCents, parseCurrencyToCents } from "../utils/money";
 
 export interface ServiceOrdersPageProps {
   onPrintOrder: (detail: ServiceOrderDetail) => void;
-}
-
-interface DraftItemRow {
-  localKey: string;
-  kind: ServiceOrderItemKind;
-  description: string;
-  quantity: string;
-  unitPrice: string;
-  discount: string;
 }
 
 interface OrderFormState {
@@ -65,20 +55,10 @@ const ALL_STATUSES: ServiceOrderStatus[] = [
   "canceled",
 ];
 
-function createEmptyDraftRow(index: number): DraftItemRow {
-  return {
-    localKey: `draft-${Date.now()}-${index}`,
-    kind: "service",
-    description: "",
-    quantity: "1",
-    unitPrice: "0,00",
-    discount: "0,00",
-  };
-}
-
 export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
   const [orders, setOrders] = useState<ServiceOrderListItem[]>([]);
   const [vehicles, setVehicles] = useState<VehicleWithClient[]>([]);
+  const [clients, setClients] = useState<Client[]>([]);
   const [statusFilter, setStatusFilter] = useState<ServiceOrderStatus | "">("");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -86,6 +66,7 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
 
   // Create modal state
   const [createOpen, setCreateOpen] = useState(false);
+  const [createVehicleInlineOpen, setCreateVehicleInlineOpen] = useState(false);
   const [createForm, setCreateForm] = useState<OrderFormState>({
     vehicleId: "",
     status: "open",
@@ -95,7 +76,7 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
     dueAt: "",
     footerNotes: "",
   });
-  const [createItems, setCreateItems] = useState<DraftItemRow[]>([createEmptyDraftRow(0)]);
+  const [createDraft, setCreateDraft] = useState<DraftItemsState>(createInitialDraftItemsState);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -110,17 +91,9 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
     dueAt: "",
     footerNotes: "",
   });
+  const [editDraft, setEditDraft] = useState<DraftItemsState>(createInitialDraftItemsState);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
-
-  // Add/Edit item inside edit modal
-  const [newItemKind, setNewItemKind] = useState<ServiceOrderItemKind>("service");
-  const [newItemDesc, setNewItemDesc] = useState("");
-  const [newItemQty, setNewItemQty] = useState("1");
-  const [newItemPrice, setNewItemPrice] = useState("0,00");
-  const [newItemDiscount, setNewItemDiscount] = useState("0,00");
-  const [itemBusy, setItemBusy] = useState(false);
-  const [editingItemId, setEditingItemId] = useState<number | null>(null);
 
   // Archive modal state
   const [archiveTarget, setArchiveTarget] = useState<ServiceOrderListItem | null>(null);
@@ -153,9 +126,33 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
     void loadOrders();
   }, [loadOrders]);
 
+  const loadClientsForModal = useCallback(async () => {
+    try {
+      const data = await listClients();
+      if (Array.isArray(data)) {
+        setClients(data);
+      }
+    } catch {
+      // Keep existing clients list; user can still register a client inline
+    }
+  }, []);
+
+  function handleInlineVehicleCreated(vehicle: VehicleWithClient) {
+    setVehicles((prev) => [vehicle, ...prev.filter((v) => v.id !== vehicle.id)]);
+  }
+
+  function handleInlineClientCreated(client: Client) {
+    setClients((prev) =>
+      [...prev.filter((c) => c.id !== client.id), client].sort((a, b) =>
+        a.name.localeCompare(b.name, "pt-BR"),
+      ),
+    );
+  }
+
   function openCreateModal() {
+    setCreateVehicleInlineOpen(false);
     setCreateForm({
-      vehicleId: vehicles[0] ? String(vehicles[0].id) : "",
+      vehicleId: "",
       status: "open",
       description: "",
       diagnosis: "",
@@ -163,37 +160,10 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
       dueAt: "",
       footerNotes: "",
     });
-    setCreateItems([createEmptyDraftRow(0)]);
+    setCreateDraft(createInitialDraftItemsState());
     setCreateError(null);
     setCreateOpen(true);
-  }
-
-  function parseDraftRow(row: DraftItemRow): ServiceOrderItemInput | string {
-    if (!row.description.trim()) {
-      return "Informe a descrição de todos os itens adicionados.";
-    }
-    const qty = Number.parseInt(row.quantity, 10);
-    if (!Number.isFinite(qty) || qty <= 0) {
-      return `Quantidade inválida para "${row.description}".`;
-    }
-    const unitPriceCents = parseCurrencyToCents(row.unitPrice);
-    if (unitPriceCents === null || unitPriceCents < 0) {
-      return `Valor unitário inválido para "${row.description}".`;
-    }
-    const discountCents = parseCurrencyToCents(row.discount);
-    if (discountCents === null || discountCents < 0) {
-      return `Desconto inválido para "${row.description}".`;
-    }
-    if (discountCents > qty * unitPriceCents) {
-      return `Desconto de "${row.description}" não pode ultrapassar o valor bruto do item.`;
-    }
-    return {
-      kind: row.kind,
-      description: row.description.trim(),
-      quantity: qty,
-      unitPriceCents,
-      discountCents,
-    };
+    void loadClientsForModal();
   }
 
   async function handleCreateSubmit(event: FormEvent) {
@@ -216,21 +186,10 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
       return;
     }
 
-    const parsedItems: ServiceOrderItemInput[] = [];
-    for (const row of createItems) {
-      if (
-        createItems.length === 1 &&
-        !row.description.trim() &&
-        (row.unitPrice === "0,00" || !row.unitPrice.trim())
-      ) {
-        continue;
-      }
-      const result = parseDraftRow(row);
-      if (typeof result === "string") {
-        setCreateError(result);
-        return;
-      }
-      parsedItems.push(result);
+    const parsedItems = draftStateToItemInputs(createDraft);
+    if (typeof parsedItems === "string") {
+      setCreateError(parsedItems);
+      return;
     }
 
     setCreating(true);
@@ -255,8 +214,7 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
 
   async function openEditModal(orderId: number) {
     setEditError(null);
-    setEditingItemId(null);
-    resetNewItemInputs();
+    void loadClientsForModal();
     try {
       const detail = await getServiceOrderDetail(orderId);
       syncEditState(detail);
@@ -278,15 +236,7 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
       dueAt: detail.order.dueAt ? detail.order.dueAt.slice(0, 10) : "",
       footerNotes: detail.order.footerNotes ?? "",
     });
-  }
-
-  function resetNewItemInputs() {
-    setEditingItemId(null);
-    setNewItemKind("service");
-    setNewItemDesc("");
-    setNewItemQty("1");
-    setNewItemPrice("0,00");
-    setNewItemDiscount("0,00");
+    setEditDraft(itemsToDraftState(detail.items));
   }
 
   async function handleSaveEdit(event: FormEvent) {
@@ -312,6 +262,12 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
       return;
     }
 
+    const parsedItems = draftStateToItemInputs(editDraft);
+    if (typeof parsedItems === "string") {
+      setEditError(parsedItems);
+      return;
+    }
+
     setSavingEdit(true);
     try {
       const updated = await updateServiceOrder(editDetail.order.id, {
@@ -322,6 +278,7 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
         discountCents,
         footerNotes: toOptionalTrimmed(editForm.footerNotes),
         dueAt: toOptionalTrimmed(editForm.dueAt),
+        items: parsedItems,
       });
       syncEditState(updated);
       await loadOrders();
@@ -329,84 +286,6 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
       setEditError(err instanceof AppError ? err.message : "Erro ao atualizar Ordem de Serviço.");
     } finally {
       setSavingEdit(false);
-    }
-  }
-
-  async function handleSaveItem() {
-    if (!editDetail) {
-      return;
-    }
-    setEditError(null);
-    if (!newItemDesc.trim()) {
-      setEditError("Informe a descrição do item.");
-      return;
-    }
-    const quantity = Number.parseInt(newItemQty, 10);
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      setEditError("Quantidade do item deve ser maior que zero.");
-      return;
-    }
-    const unitPriceCents = parseCurrencyToCents(newItemPrice);
-    if (unitPriceCents === null || unitPriceCents < 0) {
-      setEditError("Valor unitário do item inválido.");
-      return;
-    }
-    const discountCents = parseCurrencyToCents(newItemDiscount);
-    if (discountCents === null || discountCents < 0) {
-      setEditError("Desconto do item inválido.");
-      return;
-    }
-    if (discountCents > quantity * unitPriceCents) {
-      setEditError("Desconto do item não pode ultrapassar o valor bruto.");
-      return;
-    }
-
-    const payload: ServiceOrderItemInput = {
-      kind: newItemKind,
-      description: newItemDesc.trim(),
-      quantity,
-      unitPriceCents,
-      discountCents,
-    };
-
-    setItemBusy(true);
-    try {
-      const updated = editingItemId
-        ? await updateServiceOrderItem(editingItemId, payload)
-        : await addServiceOrderItem(editDetail.order.id, payload);
-      syncEditState(updated);
-      resetNewItemInputs();
-      await loadOrders();
-    } catch (err) {
-      setEditError(err instanceof AppError ? err.message : "Erro ao salvar item da OS.");
-    } finally {
-      setItemBusy(false);
-    }
-  }
-
-  function startEditExistingItem(item: ServiceOrderItem) {
-    setEditingItemId(item.id);
-    setNewItemKind(item.kind);
-    setNewItemDesc(item.description);
-    setNewItemQty(String(item.quantity));
-    setNewItemPrice(centsToInputValue(item.unitPriceCents));
-    setNewItemDiscount(centsToInputValue(item.discountCents));
-  }
-
-  async function handleRemoveItem(itemId: number) {
-    setEditError(null);
-    setItemBusy(true);
-    try {
-      const updated = await removeServiceOrderItem(itemId);
-      syncEditState(updated);
-      if (editingItemId === itemId) {
-        resetNewItemInputs();
-      }
-      await loadOrders();
-    } catch (err) {
-      setEditError(err instanceof AppError ? err.message : "Erro ao remover item da OS.");
-    } finally {
-      setItemBusy(false);
     }
   }
 
@@ -441,16 +320,9 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
     }
   }
 
-  // Live totals preview for create modal
-  const createTotalsPreview = computeServiceOrderTotals(
-    createItems.map((row) => ({
-      kind: row.kind,
-      quantity: Math.max(0, Number.parseInt(row.quantity, 10) || 0),
-      unitPriceCents: parseCurrencyToCents(row.unitPrice) ?? 0,
-      discountCents: parseCurrencyToCents(row.discount) ?? 0,
-    })),
-    parseCurrencyToCents(createForm.discount) ?? 0,
-  );
+  // Live totals preview for create and edit modals
+  const createTotalsPreview = computeDraftTotals(createDraft, createForm.discount);
+  const editTotalsPreview = computeDraftTotals(editDraft, editForm.discount);
 
   return (
     <div className="space-y-5">
@@ -620,33 +492,30 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
             </div>
           ) : null}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="create-os-vehicle" className="text-sm font-medium text-slate-700">
-                Veículo *
-              </label>
-              <select
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className={createVehicleInlineOpen ? "sm:col-span-3" : "sm:col-span-2"}>
+              <VehicleComboBox
                 id="create-os-vehicle"
-                value={createForm.vehicleId}
-                onChange={(e) => setCreateForm((prev) => ({ ...prev, vehicleId: e.target.value }))}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                label="Veículo *"
                 required
-              >
-                <option value="">Selecione um veículo...</option>
-                {vehicles.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {formatPlate(v.plate)} — {v.brand} {v.model} ({v.clientName})
-                  </option>
-                ))}
-              </select>
+                vehicles={vehicles}
+                clients={clients}
+                value={createForm.vehicleId}
+                onChange={(vehicleId) => setCreateForm((prev) => ({ ...prev, vehicleId }))}
+                onVehicleCreated={handleInlineVehicleCreated}
+                onClientCreated={handleInlineClientCreated}
+                onInlineCreateOpenChange={setCreateVehicleInlineOpen}
+              />
             </div>
 
-            <Input
-              label="Previsão de entrega"
-              type="date"
-              value={createForm.dueAt}
-              onChange={(e) => setCreateForm((prev) => ({ ...prev, dueAt: e.target.value }))}
-            />
+            <div className="sm:col-span-1">
+              <Input
+                label="Previsão de entrega"
+                type="date"
+                value={createForm.dueAt}
+                onChange={(e) => setCreateForm((prev) => ({ ...prev, dueAt: e.target.value }))}
+              />
+            </div>
           </div>
 
           <Input
@@ -664,126 +533,12 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
             placeholder="Diagnóstico técnico opcional"
           />
 
-          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-800">Itens (Serviços e Peças)</h3>
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<Plus className="h-3.5 w-3.5" />}
-                onClick={() =>
-                  setCreateItems((prev) => [...prev, createEmptyDraftRow(prev.length)])
-                }
-              >
-                Adicionar Item
-              </Button>
-            </div>
-
-            <div className="space-y-2">
-              {createItems.map((row, idx) => (
-                <div
-                  key={row.localKey}
-                  className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-white p-2.5 sm:grid-cols-12 sm:items-end"
-                >
-                  <div className="sm:col-span-2">
-                    <label
-                      htmlFor={`create-item-kind-${idx}`}
-                      className="text-xs font-medium text-slate-600"
-                    >
-                      Tipo
-                    </label>
-                    <select
-                      id={`create-item-kind-${idx}`}
-                      value={row.kind}
-                      onChange={(e) => {
-                        const kind = e.target.value as ServiceOrderItemKind;
-                        setCreateItems((prev) =>
-                          prev.map((r) => (r.localKey === row.localKey ? { ...r, kind } : r)),
-                        );
-                      }}
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
-                    >
-                      <option value="service">Serviço</option>
-                      <option value="part">Peça</option>
-                    </select>
-                  </div>
-
-                  <div className="sm:col-span-4">
-                    <Input
-                      label="Descrição"
-                      value={row.description}
-                      onChange={(e) => {
-                        const description = e.target.value;
-                        setCreateItems((prev) =>
-                          prev.map((r) =>
-                            r.localKey === row.localKey ? { ...r, description } : r,
-                          ),
-                        );
-                      }}
-                      placeholder="Ex.: Troca de óleo 5W30"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-1">
-                    <Input
-                      label="Qtd"
-                      type="number"
-                      min={1}
-                      value={row.quantity}
-                      onChange={(e) => {
-                        const quantity = e.target.value;
-                        setCreateItems((prev) =>
-                          prev.map((r) => (r.localKey === row.localKey ? { ...r, quantity } : r)),
-                        );
-                      }}
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <Input
-                      label="Unit. (R$)"
-                      value={row.unitPrice}
-                      onChange={(e) => {
-                        const unitPrice = e.target.value;
-                        setCreateItems((prev) =>
-                          prev.map((r) => (r.localKey === row.localKey ? { ...r, unitPrice } : r)),
-                        );
-                      }}
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <Input
-                      label="Desc. (R$)"
-                      value={row.discount}
-                      onChange={(e) => {
-                        const discount = e.target.value;
-                        setCreateItems((prev) =>
-                          prev.map((r) => (r.localKey === row.localKey ? { ...r, discount } : r)),
-                        );
-                      }}
-                    />
-                  </div>
-
-                  <div className="flex justify-end sm:col-span-1">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label="Remover item"
-                      onClick={() =>
-                        setCreateItems((prev) =>
-                          prev.length > 1 ? prev.filter((r) => r.localKey !== row.localKey) : prev,
-                        )
-                      }
-                      disabled={createItems.length <= 1}
-                    >
-                      <Trash2 className="h-4 w-4 text-red-600" />
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+          <ServiceOrderItemsEditor
+            value={createDraft}
+            onChange={setCreateDraft}
+            active={createOpen}
+            disabled={creating}
+          />
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Input
@@ -792,14 +547,26 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
               onChange={(e) => setCreateForm((prev) => ({ ...prev, discount: e.target.value }))}
             />
 
-            <div className="flex flex-col justify-end rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+            <div className="flex flex-col justify-end gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+              <div className="flex justify-between text-xs text-slate-600">
+                <span>Mão de obra (líquido):</span>
+                <span className="tabular-nums">
+                  {formatCurrencyCents(createTotalsPreview.servicesTotalCents)}
+                </span>
+              </div>
+              <div className="flex justify-between text-xs text-slate-600">
+                <span>Peças (líquido):</span>
+                <span className="tabular-nums">
+                  {formatCurrencyCents(createTotalsPreview.partsTotalCents)}
+                </span>
+              </div>
               <div className="flex justify-between text-xs text-slate-600">
                 <span>Subtotal dos itens:</span>
                 <span className="tabular-nums">
                   {formatCurrencyCents(createTotalsPreview.itemsSubtotalCents)}
                 </span>
               </div>
-              <div className="flex justify-between font-bold text-slate-900">
+              <div className="flex justify-between border-t border-slate-200 pt-1 font-bold text-slate-900">
                 <span>Total estimado:</span>
                 <span className="tabular-nums">
                   {formatCurrencyCents(createTotalsPreview.totalCents)}
@@ -867,28 +634,19 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
             ) : null}
 
             <form id="edit-os-form" onSubmit={handleSaveEdit} className="space-y-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div className="flex flex-col gap-1">
-                  <label htmlFor="edit-os-vehicle" className="text-sm font-medium text-slate-700">
-                    Veículo *
-                  </label>
-                  <select
-                    id="edit-os-vehicle"
-                    value={editForm.vehicleId}
-                    onChange={(e) =>
-                      setEditForm((prev) => ({ ...prev, vehicleId: e.target.value }))
-                    }
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-                    required
-                  >
-                    {vehicles.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {formatPlate(v.plate)} — {v.brand} {v.model}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <VehicleComboBox
+                id="edit-os-vehicle"
+                label="Veículo *"
+                required
+                vehicles={vehicles}
+                clients={clients}
+                value={editForm.vehicleId}
+                onChange={(vehicleId) => setEditForm((prev) => ({ ...prev, vehicleId }))}
+                onVehicleCreated={handleInlineVehicleCreated}
+                onClientCreated={handleInlineClientCreated}
+              />
 
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="flex flex-col gap-1">
                   <label htmlFor="edit-os-status" className="text-sm font-medium text-slate-700">
                     Status *
@@ -927,17 +685,52 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
                 required
               />
 
+              <Input
+                label="Diagnóstico"
+                value={editForm.diagnosis}
+                onChange={(e) => setEditForm((prev) => ({ ...prev, diagnosis: e.target.value }))}
+              />
+
+              <ServiceOrderItemsEditor
+                value={editDraft}
+                onChange={setEditDraft}
+                active={editDetail !== null}
+                disabled={savingEdit}
+              />
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Input
-                  label="Diagnóstico"
-                  value={editForm.diagnosis}
-                  onChange={(e) => setEditForm((prev) => ({ ...prev, diagnosis: e.target.value }))}
-                />
                 <Input
                   label="Desconto geral da OS (R$)"
                   value={editForm.discount}
                   onChange={(e) => setEditForm((prev) => ({ ...prev, discount: e.target.value }))}
                 />
+
+                <div className="flex flex-col justify-end gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+                  <div className="flex justify-between text-xs text-slate-600">
+                    <span>Mão de obra (líquido):</span>
+                    <span className="tabular-nums">
+                      {formatCurrencyCents(editTotalsPreview.servicesTotalCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-xs text-slate-600">
+                    <span>Peças (líquido):</span>
+                    <span className="tabular-nums">
+                      {formatCurrencyCents(editTotalsPreview.partsTotalCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-xs text-slate-600">
+                    <span>Subtotal dos itens:</span>
+                    <span className="tabular-nums">
+                      {formatCurrencyCents(editTotalsPreview.itemsSubtotalCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between border-t border-slate-200 pt-1 font-bold text-slate-900">
+                    <span>Total estimado:</span>
+                    <span className="tabular-nums">
+                      {formatCurrencyCents(editTotalsPreview.totalCents)}
+                    </span>
+                  </div>
+                </div>
               </div>
 
               <div className="flex flex-col gap-1">
@@ -955,147 +748,6 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
                 />
               </div>
             </form>
-
-            {/* Items manager */}
-            <div className="space-y-3 border-t border-slate-200 pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-slate-900">Itens da OS</h3>
-                <span className="text-sm font-bold text-slate-900">
-                  Total Atual: {formatCurrencyCents(editDetail.totals.totalCents)}
-                </span>
-              </div>
-
-              <div className="overflow-x-auto rounded-lg border border-slate-200">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="bg-slate-50 text-slate-600">
-                    <tr>
-                      <th className="border-b border-slate-200 px-3 py-2">Tipo</th>
-                      <th className="border-b border-slate-200 px-3 py-2">Descrição</th>
-                      <th className="border-b border-slate-200 px-3 py-2 text-right">Qtd</th>
-                      <th className="border-b border-slate-200 px-3 py-2 text-right">Unit.</th>
-                      <th className="border-b border-slate-200 px-3 py-2 text-right">Desc.</th>
-                      <th className="border-b border-slate-200 px-3 py-2 text-right">Líquido</th>
-                      <th className="border-b border-slate-200 px-3 py-2 text-right">Ações</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {editDetail.items.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="px-3 py-4 text-center text-slate-500">
-                          Nenhum item cadastrado.
-                        </td>
-                      </tr>
-                    ) : (
-                      editDetail.items.map((item) => (
-                        <tr key={item.id}>
-                          <td className="px-3 py-2 font-medium">
-                            {item.kind === "service" ? "Serviço" : "Peça"}
-                          </td>
-                          <td className="px-3 py-2">{item.description}</td>
-                          <td className="px-3 py-2 text-right tabular-nums">{item.quantity}</td>
-                          <td className="px-3 py-2 text-right tabular-nums">
-                            {formatCurrencyCents(item.unitPriceCents)}
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums">
-                            {formatCurrencyCents(item.discountCents)}
-                          </td>
-                          <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                            {formatCurrencyCents(computeLineNetCents(item))}
-                          </td>
-                          <td className="px-3 py-2">
-                            <div className="flex justify-end gap-1">
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => startEditExistingItem(item)}
-                                disabled={itemBusy}
-                              >
-                                Editar
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => void handleRemoveItem(item.id)}
-                                disabled={itemBusy}
-                                className="text-red-600 hover:bg-red-50"
-                              >
-                                Remover
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-12 sm:items-end">
-                <div className="sm:col-span-2">
-                  <label htmlFor="edit-item-kind" className="text-xs font-medium text-slate-600">
-                    Tipo
-                  </label>
-                  <select
-                    id="edit-item-kind"
-                    value={newItemKind}
-                    onChange={(e) => setNewItemKind(e.target.value as ServiceOrderItemKind)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs"
-                  >
-                    <option value="service">Serviço</option>
-                    <option value="part">Peça</option>
-                  </select>
-                </div>
-                <div className="sm:col-span-4">
-                  <Input
-                    label={editingItemId ? "Editar descrição" : "Novo item"}
-                    value={newItemDesc}
-                    onChange={(e) => setNewItemDesc(e.target.value)}
-                    placeholder="Descrição do serviço ou peça"
-                  />
-                </div>
-                <div className="sm:col-span-1">
-                  <Input
-                    label="Qtd"
-                    type="number"
-                    min={1}
-                    value={newItemQty}
-                    onChange={(e) => setNewItemQty(e.target.value)}
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <Input
-                    label="Unit. (R$)"
-                    value={newItemPrice}
-                    onChange={(e) => setNewItemPrice(e.target.value)}
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <Input
-                    label="Desc. (R$)"
-                    value={newItemDiscount}
-                    onChange={(e) => setNewItemDiscount(e.target.value)}
-                  />
-                </div>
-                <div className="flex gap-1 sm:col-span-1">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => void handleSaveItem()}
-                    loading={itemBusy}
-                    className="w-full"
-                  >
-                    {editingItemId ? "Salvar" : "Add"}
-                  </Button>
-                </div>
-              </div>
-              {editingItemId ? (
-                <div className="flex justify-end">
-                  <Button variant="ghost" size="sm" onClick={resetNewItemInputs}>
-                    Cancelar edição do item
-                  </Button>
-                </div>
-              ) : null}
-            </div>
           </div>
         ) : null}
       </Modal>

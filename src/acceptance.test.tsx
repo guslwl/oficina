@@ -383,16 +383,24 @@ function createStatefulMockIPC() {
           archivedAt: null,
         };
         state.orders.push(order);
+        const insertedIds: number[] = [];
         for (const itemInput of input.items) {
+          const resolvedParentId =
+            itemInput.parentItemIndex !== undefined && itemInput.parentItemIndex !== null
+              ? (insertedIds[itemInput.parentItemIndex] ?? null)
+              : (itemInput.parentItemId ?? null);
+          const id = state.nextItemId++;
           state.items.push({
-            id: state.nextItemId++,
+            id,
             serviceOrderId: orderId,
+            parentItemId: resolvedParentId,
             kind: itemInput.kind,
             description: itemInput.description.trim(),
             quantity: itemInput.quantity,
             unitPriceCents: itemInput.unitPriceCents,
             discountCents: itemInput.discountCents ?? 0,
           });
+          insertedIds.push(id);
         }
         return buildOrderDetail(state, orderId);
       }
@@ -413,6 +421,28 @@ function createStatefulMockIPC() {
         order.completedAt =
           input.status === "completed" ? (order.completedAt ?? "2026-12-07T14:00:00Z") : null;
         order.updatedAt = "2026-12-07T14:00:00Z";
+        if (input.items) {
+          state.items = state.items.filter((i) => i.serviceOrderId !== id);
+          const insertedIds: number[] = [];
+          for (const itemInput of input.items) {
+            const resolvedParentId =
+              itemInput.parentItemIndex !== undefined && itemInput.parentItemIndex !== null
+                ? (insertedIds[itemInput.parentItemIndex] ?? null)
+                : (itemInput.parentItemId ?? null);
+            const itemId = state.nextItemId++;
+            state.items.push({
+              id: itemId,
+              serviceOrderId: id,
+              parentItemId: resolvedParentId,
+              kind: itemInput.kind,
+              description: itemInput.description.trim(),
+              quantity: itemInput.quantity,
+              unitPriceCents: itemInput.unitPriceCents,
+              discountCents: itemInput.discountCents ?? 0,
+            });
+            insertedIds.push(itemId);
+          }
+        }
         return buildOrderDetail(state, id);
       }
       case "add_service_order_item": {
@@ -544,7 +574,8 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
 
     await user.click(screen.getByRole("button", { name: "Novo Veículo" }));
     const vehicleDialog = screen.getByRole("dialog", { name: "Novo Veículo" });
-    await user.selectOptions(within(vehicleDialog).getByLabelText("Cliente *"), "1");
+    await user.click(within(vehicleDialog).getByLabelText("Cliente *"));
+    await user.click(within(vehicleDialog).getByRole("option", { name: /Mariana Costa/i }));
     await user.type(within(vehicleDialog).getByLabelText("Placa *"), "INVALID");
     await user.type(within(vehicleDialog).getByLabelText("Marca *"), "Honda");
     await user.type(within(vehicleDialog).getByLabelText("Modelo *"), "Civic");
@@ -593,7 +624,8 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
 
     await user.click(screen.getByRole("button", { name: "Nova Ordem de Serviço" }));
     const createOsDialog = screen.getByRole("dialog", { name: "Nova Ordem de Serviço" });
-    await user.selectOptions(within(createOsDialog).getByLabelText("Veículo *"), "1");
+    await user.click(within(createOsDialog).getByLabelText("Veículo *"));
+    await user.click(within(createOsDialog).getByRole("option", { name: /ABC1D23/i }));
     await user.type(
       within(createOsDialog).getByLabelText("Descrição / Solicitação *"),
       "Troca de freios e alinhamento",
@@ -603,29 +635,26 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
       "Pastilhas no limite mínimo",
     );
 
-    // First item (service)
-    await user.type(within(createOsDialog).getByLabelText("Descrição"), "Mão de obra freios");
-    const firstUnitInput = within(createOsDialog).getByLabelText("Unit. (R$)");
-    await user.clear(firstUnitInput);
-    await user.type(firstUnitInput, "200,00");
-    const firstDiscInput = within(createOsDialog).getByLabelText("Desc. (R$)");
-    await user.clear(firstDiscInput);
-    await user.type(firstDiscInput, "20,00");
+    // First service
+    await user.type(within(createOsDialog).getByLabelText("Serviço"), "Mão de obra freios");
+    const laborInput = within(createOsDialog).getByLabelText("Mão de obra (R$)");
+    await user.clear(laborInput);
+    await user.type(laborInput, "200,00");
+    const serviceDiscInput = within(createOsDialog).getByLabelText("Desc. (R$)");
+    await user.clear(serviceDiscInput);
+    await user.type(serviceDiscInput, "20,00");
 
-    // Add second item (part)
-    await user.click(within(createOsDialog).getByRole("button", { name: "Adicionar Item" }));
-    await user.selectOptions(
-      createOsDialog.querySelector("#create-item-kind-1") as Element,
-      "part",
+    // Add linked part to service 1
+    await user.click(
+      within(createOsDialog).getByRole("button", { name: /Adicionar peça ao serviço 1/i }),
     );
-    const descInputs = within(createOsDialog).getAllByLabelText("Descrição");
-    await user.type(descInputs[1], "Jogo de pastilhas");
-    const qtyInputs = within(createOsDialog).getAllByLabelText("Qtd");
-    await user.clear(qtyInputs[1]);
-    await user.type(qtyInputs[1], "2");
-    const unitInputs = within(createOsDialog).getAllByLabelText("Unit. (R$)");
-    await user.clear(unitInputs[1]);
-    await user.type(unitInputs[1], "75,00");
+    await user.type(within(createOsDialog).getByLabelText("Peça"), "Jogo de pastilhas");
+    const partQtyInput = within(createOsDialog).getByLabelText("Qtd");
+    await user.clear(partQtyInput);
+    await user.type(partQtyInput, "2");
+    const partUnitInput = within(createOsDialog).getByLabelText("Unit. (R$)");
+    await user.clear(partUnitInput);
+    await user.type(partUnitInput, "75,00");
 
     // OS-level discount & footerNotes
     const osDiscountInput = within(createOsDialog).getByLabelText("Desconto geral da OS (R$)");
@@ -690,5 +719,178 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     expect(printSpy).toHaveBeenCalledTimes(1);
 
     printSpy.mockRestore();
+  }, 15000);
+
+  it("creates an unregistered Cliente inline from Novo Veículo modal", async () => {
+    const user = userEvent.setup();
+    const state = createStatefulMockIPC();
+
+    render(<App />);
+
+    const nav = screen.getByRole("navigation", { name: /Navegação principal/i });
+    await user.click(within(nav).getByRole("button", { name: "Veículos" }));
+    expect(await screen.findByRole("heading", { name: "Veículos" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Novo Veículo" }));
+    const vehicleDialog = screen.getByRole("dialog", { name: "Novo Veículo" });
+
+    const clientInput = within(vehicleDialog).getByLabelText("Cliente *");
+    await user.type(clientInput, "Carlos Eduardo");
+    await user.click(
+      within(vehicleDialog).getByRole("option", { name: /Cadastrar cliente "Carlos Eduardo"/i }),
+    );
+
+    const inlineNameInput = within(vehicleDialog).getByLabelText("Nome *");
+    expect(inlineNameInput).toHaveValue("Carlos Eduardo");
+    await user.type(within(vehicleDialog).getByLabelText("Telefone"), "(11) 95555-4444");
+    await user.click(within(vehicleDialog).getByRole("button", { name: "Salvar Cliente" }));
+
+    expect(await within(vehicleDialog).findByDisplayValue("Carlos Eduardo")).toBeInTheDocument();
+
+    await user.type(within(vehicleDialog).getByLabelText("Placa *"), "KLM-4567");
+    await user.type(within(vehicleDialog).getByLabelText("Marca *"), "Chevrolet");
+    await user.type(within(vehicleDialog).getByLabelText("Modelo *"), "Onix");
+    await user.click(within(vehicleDialog).getByRole("button", { name: "Cadastrar Veículo" }));
+
+    expect(await screen.findByText("KLM-4567")).toBeInTheDocument();
+    expect(screen.getByText("Carlos Eduardo")).toBeInTheDocument();
+    expect(state.clients.some((c) => c.name === "Carlos Eduardo")).toBe(true);
+    expect(state.vehicles.some((v) => v.plate === "KLM4567")).toBe(true);
+  }, 15000);
+
+  it("creates an unregistered Veículo and nested Cliente inline from Nova Ordem de Serviço modal", async () => {
+    const user = userEvent.setup();
+    const state = createStatefulMockIPC();
+
+    render(<App />);
+
+    const nav = screen.getByRole("navigation", { name: /Navegação principal/i });
+    await user.click(within(nav).getByRole("button", { name: "Ordens de Serviço" }));
+    expect(await screen.findByRole("heading", { name: "Ordens de Serviço" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Nova Ordem de Serviço" }));
+    const createOsDialog = screen.getByRole("dialog", { name: "Nova Ordem de Serviço" });
+
+    const vehicleInput = within(createOsDialog).getByLabelText("Veículo *");
+    await user.type(vehicleInput, "BRA2E19");
+    await user.click(
+      within(createOsDialog).getByRole("option", { name: /Cadastrar veículo "BRA2E19"/i }),
+    );
+
+    expect(within(createOsDialog).getByLabelText("Placa *")).toHaveValue("BRA2E19");
+
+    const nestedClientInput = within(createOsDialog).getByLabelText("Cliente *");
+    await user.type(nestedClientInput, "Fernanda Lima");
+    await user.click(
+      within(createOsDialog).getByRole("option", { name: /Cadastrar cliente "Fernanda Lima"/i }),
+    );
+    await user.click(within(createOsDialog).getByRole("button", { name: "Salvar Cliente" }));
+
+    expect(await within(createOsDialog).findByDisplayValue("Fernanda Lima")).toBeInTheDocument();
+
+    await user.type(within(createOsDialog).getByLabelText("Marca *"), "Toyota");
+    await user.type(within(createOsDialog).getByLabelText("Modelo *"), "Corolla");
+    await user.click(within(createOsDialog).getByRole("button", { name: "Salvar Veículo" }));
+
+    expect(
+      await within(createOsDialog).findByDisplayValue("BRA2E19 — Toyota Corolla"),
+    ).toBeInTheDocument();
+
+    await user.type(
+      within(createOsDialog).getByLabelText("Descrição / Solicitação *"),
+      "Troca de óleo e filtros",
+    );
+    await user.click(
+      within(createOsDialog).getByRole("button", { name: "Criar Ordem de Serviço" }),
+    );
+
+    expect(await screen.findByText("#11")).toBeInTheDocument();
+    expect(screen.getByText("Fernanda Lima")).toBeInTheDocument();
+    expect(screen.getByText(/BRA2E19/)).toBeInTheDocument();
+    expect(state.clients.some((c) => c.name === "Fernanda Lima")).toBe(true);
+    expect(state.vehicles.some((v) => v.plate === "BRA2E19")).toBe(true);
+  }, 15000);
+
+  it("supports keyboard shortcuts (Alt+S, Alt+P, Alt+A), grouped editing, and grouped Print/PDF output", async () => {
+    const user = userEvent.setup();
+    const state = createStatefulMockIPC();
+
+    render(<App />);
+
+    const nav = screen.getByRole("navigation", { name: /Navegação principal/i });
+    await user.click(within(nav).getByRole("button", { name: "Ordens de Serviço" }));
+    expect(await screen.findByRole("heading", { name: "Ordens de Serviço" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Nova Ordem de Serviço" }));
+    const createOsDialog = screen.getByRole("dialog", { name: "Nova Ordem de Serviço" });
+    await user.click(within(createOsDialog).getByLabelText("Veículo *"));
+    await user.click(within(createOsDialog).getByRole("option", { name: /ABC1D23/i }));
+    await user.type(
+      within(createOsDialog).getByLabelText("Descrição / Solicitação *"),
+      "Manutenção preventiva agrupada",
+    );
+
+    // Fill initial service 1
+    await user.type(within(createOsDialog).getByLabelText("Serviço"), "Troca de óleo");
+    const svc1Labor = within(createOsDialog).getByLabelText("Mão de obra (R$)");
+    await user.clear(svc1Labor);
+    await user.type(svc1Labor, "100,00");
+
+    // Alt+P adds a part to service 1 and auto-focuses it
+    await user.keyboard("{Alt>}p{/Alt}");
+    const part1 = within(createOsDialog).getByLabelText("Peça");
+    expect(part1).toHaveFocus();
+    await user.type(part1, "Óleo 5W30");
+    const part1Unit = within(createOsDialog).getByLabelText("Unit. (R$)");
+    await user.clear(part1Unit);
+    await user.type(part1Unit, "80,00");
+
+    // Alt+S adds service 2 and auto-focuses it
+    await user.keyboard("{Alt>}s{/Alt}");
+    const services = within(createOsDialog).getAllByLabelText("Serviço");
+    expect(services).toHaveLength(2);
+    expect(services[1]).toHaveFocus();
+    await user.type(services[1], "Alinhamento");
+
+    // Alt+A adds a standalone part and auto-focuses it
+    await user.keyboard("{Alt>}a{/Alt}");
+    const allParts = within(createOsDialog).getAllByLabelText("Peça");
+    expect(allParts).toHaveLength(2);
+    expect(allParts[1]).toHaveFocus();
+    await user.type(allParts[1], "Palheta avulsa");
+    const allUnits = within(createOsDialog).getAllByLabelText("Unit. (R$)");
+    await user.clear(allUnits[1]);
+    await user.type(allUnits[1], "40,00");
+
+    await user.click(
+      within(createOsDialog).getByRole("button", { name: "Criar Ordem de Serviço" }),
+    );
+
+    expect(await screen.findByText("#11")).toBeInTheDocument();
+    expect(state.items.filter((i) => i.serviceOrderId === 11)).toHaveLength(4);
+
+    // Reopen OS #11 in Edit modal and confirm grouping & edit persistence
+    const os11Row = screen.getByText("#11").closest("tr");
+    expect(os11Row).not.toBeNull();
+    if (os11Row) {
+      await user.click(within(os11Row).getByRole("button", { name: "Editar" }));
+    }
+
+    const editOsDialog = await screen.findByRole("dialog", { name: /Ordem de Serviço #11/i });
+    expect(within(editOsDialog).getAllByLabelText("Serviço")).toHaveLength(2);
+    expect(within(editOsDialog).getAllByLabelText("Peça")).toHaveLength(2);
+    expect(
+      within(editOsDialog).getByText("Peças Avulsas (sem serviço vinculado)"),
+    ).toBeInTheDocument();
+
+    await user.click(within(editOsDialog).getByRole("button", { name: /Imprimir \/ PDF/i }));
+    const printDialog = await screen.findByRole("dialog", {
+      name: /Visualização de Impressão — OS #11/i,
+    });
+    expect(within(printDialog).getByText("Troca de óleo")).toBeInTheDocument();
+    expect(within(printDialog).getByText("Óleo 5W30")).toBeInTheDocument();
+    expect(within(printDialog).getByText("Alinhamento")).toBeInTheDocument();
+    expect(within(printDialog).getByText("Peças avulsas")).toBeInTheDocument();
+    expect(within(printDialog).getByText("Palheta avulsa")).toBeInTheDocument();
   }, 15000);
 });

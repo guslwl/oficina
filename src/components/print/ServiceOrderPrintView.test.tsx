@@ -164,4 +164,50 @@ describe("ServiceOrderPrintView", () => {
 
     printSpy.mockRestore();
   });
+
+  it("groups linked parts under their parent service and renders standalone parts separately", () => {
+    const groupedDetail: ServiceOrderDetail = {
+      ...SAMPLE_DETAIL,
+      items: [
+        {
+          id: 10,
+          serviceOrderId: 42,
+          parentItemId: null,
+          kind: "service",
+          description: "Troca de óleo",
+          quantity: 1,
+          unitPriceCents: 12000,
+          discountCents: 0,
+        },
+        {
+          id: 11,
+          serviceOrderId: 42,
+          parentItemId: 10,
+          kind: "part",
+          description: "Filtro de óleo",
+          quantity: 1,
+          unitPriceCents: 4000,
+          discountCents: 0,
+        },
+        {
+          id: 12,
+          serviceOrderId: 42,
+          parentItemId: null,
+          kind: "part",
+          description: "Palheta avulsa",
+          quantity: 2,
+          unitPriceCents: 3000,
+          discountCents: 0,
+        },
+      ],
+    };
+
+    render(<ServiceOrderPrintView detail={groupedDetail} workshop={SAMPLE_WORKSHOP} />);
+
+    expect(screen.getByText("1.")).toBeInTheDocument();
+    expect(screen.getByText("Troca de óleo")).toBeInTheDocument();
+    expect(screen.getByText("Filtro de óleo")).toBeInTheDocument();
+    expect(screen.getByText("Peças avulsas")).toBeInTheDocument();
+    expect(screen.getByText("Palheta avulsa")).toBeInTheDocument();
+  });
 });

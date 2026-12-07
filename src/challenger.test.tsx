@@ -417,6 +417,10 @@ describe("Challenger Probes: Print/PDF, Modal, and Form Error Contracts", () => 
     await user.click(await screen.findByRole("button", { name: "Novo Veículo" }));
 
     const vehicleDialog = screen.getByRole("dialog", { name: "Novo Veículo" });
+    await user.click(within(vehicleDialog).getByLabelText("Cliente *"));
+    await user.click(
+      within(vehicleDialog).getByRole("option", { name: /Cliente Arquivado Recente/i }),
+    );
     await user.type(within(vehicleDialog).getByLabelText("Placa *"), "DEF1G23");
     await user.type(within(vehicleDialog).getByLabelText("Marca *"), "Honda");
     await user.type(within(vehicleDialog).getByLabelText("Modelo *"), "Fit");

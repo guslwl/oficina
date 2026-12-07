@@ -63,6 +63,7 @@ fn make_item(
     ServiceOrderItem {
         id,
         service_order_id: 1,
+        parent_item_id: None,
         kind,
         description: format!("Item {id}"),
         quantity,
@@ -233,6 +234,8 @@ fn integer_cents_overflow_and_discount_boundaries_and_differential_vectors() -> 
         quantity: 2,
         unit_price_cents: i64::MAX,
         discount_cents: None,
+        parent_item_id: None,
+        parent_item_index: None,
     };
     let Err(input_err) = mul_overflow_input.validate_and_normalize() else {
         panic!("expected overflow error on ServiceOrderItemInput");
@@ -323,6 +326,8 @@ fn create_service_order_rolls_back_atomically_when_item_two_fails() -> TestResul
                     quantity: 1,
                     unit_price_cents: 10_000,
                     discount_cents: Some(0),
+                    parent_item_id: None,
+                    parent_item_index: None,
                 },
                 ServiceOrderItemInput {
                     kind: ServiceOrderItemKind::Part,
@@ -330,6 +335,8 @@ fn create_service_order_rolls_back_atomically_when_item_two_fails() -> TestResul
                     quantity: 1,
                     unit_price_cents: 5_000,
                     discount_cents: Some(5_001),
+                    parent_item_id: None,
+                    parent_item_index: None,
                 },
             ],
         },
@@ -353,6 +360,8 @@ fn create_service_order_rolls_back_atomically_when_item_two_fails() -> TestResul
                     quantity: 1,
                     unit_price_cents: i64::MAX,
                     discount_cents: Some(0),
+                    parent_item_id: None,
+                    parent_item_index: None,
                 },
                 ServiceOrderItemInput {
                     kind: ServiceOrderItemKind::Part,
@@ -360,6 +369,8 @@ fn create_service_order_rolls_back_atomically_when_item_two_fails() -> TestResul
                     quantity: 1,
                     unit_price_cents: 1,
                     discount_cents: Some(0),
+                    parent_item_id: None,
+                    parent_item_index: None,
                 },
             ],
         },
@@ -405,6 +416,8 @@ fn add_service_order_item_rolls_back_on_total_overflow() -> TestResult {
                 quantity: 1,
                 unit_price_cents: i64::MAX,
                 discount_cents: Some(0),
+                parent_item_id: None,
+                parent_item_index: None,
             }],
         },
     )?;
@@ -418,6 +431,8 @@ fn add_service_order_item_rolls_back_on_total_overflow() -> TestResult {
             quantity: 1,
             unit_price_cents: 1,
             discount_cents: Some(0),
+            parent_item_id: None,
+            parent_item_index: None,
         },
     );
     assert!(add_overflow.is_err());
@@ -447,6 +462,8 @@ fn archived_service_order_blocks_item_and_status_mutations() -> TestResult {
                 quantity: 1,
                 unit_price_cents: 50_000,
                 discount_cents: Some(0),
+                parent_item_id: None,
+                parent_item_index: None,
             }],
         },
     )?;
@@ -467,6 +484,8 @@ fn archived_service_order_blocks_item_and_status_mutations() -> TestResult {
             quantity: 1,
             unit_price_cents: 8_000,
             discount_cents: Some(0),
+            parent_item_id: None,
+            parent_item_index: None,
         },
     ) else {
         panic!("expected NOT_FOUND adding item to archived OS");
@@ -482,6 +501,8 @@ fn archived_service_order_blocks_item_and_status_mutations() -> TestResult {
             quantity: 1,
             unit_price_cents: 60_000,
             discount_cents: Some(0),
+            parent_item_id: None,
+            parent_item_index: None,
         },
     ) else {
         panic!("expected NOT_FOUND updating item on archived OS");
@@ -511,6 +532,7 @@ fn archived_service_order_blocks_item_and_status_mutations() -> TestResult {
             discount_cents: 0,
             footer_notes: None,
             due_at: None,
+            items: None,
         },
     ) else {
         panic!("expected NOT_FOUND updating archived OS");
@@ -682,6 +704,8 @@ fn file_backed_wal_concurrent_readers_and_writer_succeed_without_busy() -> TestR
                             quantity: 1,
                             unit_price_cents: 5_000,
                             discount_cents: Some(0),
+                            parent_item_id: None,
+                            parent_item_index: None,
                         }],
                     },
                 )

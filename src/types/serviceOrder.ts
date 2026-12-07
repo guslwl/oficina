@@ -28,6 +28,7 @@ export interface ServiceOrder {
 export interface ServiceOrderItem {
   id: number;
   serviceOrderId: number;
+  parentItemId?: number | null;
   kind: ServiceOrderItemKind;
   description: string;
   quantity: number;
@@ -41,6 +42,8 @@ export interface ServiceOrderItemInput {
   quantity: number;
   unitPriceCents: number;
   discountCents?: number | null;
+  parentItemId?: number | null;
+  parentItemIndex?: number | null;
 }
 
 export interface ServiceOrderTotals {
@@ -97,4 +100,5 @@ export interface UpdateServiceOrderInput {
   discountCents: number;
   footerNotes?: string | null;
   dueAt?: string | null;
+  items?: ServiceOrderItemInput[];
 }

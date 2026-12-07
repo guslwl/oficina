@@ -100,6 +100,8 @@ pub struct ServiceOrder {
 pub struct ServiceOrderItem {
     pub id: i64,
     pub service_order_id: i64,
+    #[serde(default)]
+    pub parent_item_id: Option<i64>,
     pub kind: ServiceOrderItemKind,
     pub description: String,
     pub quantity: i64,
@@ -115,6 +117,10 @@ pub struct ServiceOrderItemInput {
     pub quantity: i64,
     pub unit_price_cents: i64,
     pub discount_cents: Option<i64>,
+    #[serde(default)]
+    pub parent_item_id: Option<i64>,
+    #[serde(default)]
+    pub parent_item_index: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,10 +130,28 @@ pub struct ValidatedServiceOrderItemInput {
     pub quantity: i64,
     pub unit_price_cents: i64,
     pub discount_cents: i64,
+    pub parent_item_id: Option<i64>,
+    pub parent_item_index: Option<usize>,
 }
 
 impl ServiceOrderItemInput {
     pub fn validate_and_normalize(self) -> AppResult<ValidatedServiceOrderItemInput> {
+        if self.kind == ServiceOrderItemKind::Service
+            && (self.parent_item_id.is_some() || self.parent_item_index.is_some())
+        {
+            return Err(AppError::validation(
+                "parentItemId",
+                "Um serviço não pode ser vinculado a outro item.",
+            ));
+        }
+
+        if self.parent_item_id.is_some() && self.parent_item_index.is_some() {
+            return Err(AppError::validation(
+                "parentItemId",
+                "Informe apenas parentItemId ou parentItemIndex.",
+            ));
+        }
+
         let description = self.description.trim().to_string();
         if description.is_empty() {
             return Err(AppError::validation(
@@ -181,8 +205,26 @@ impl ServiceOrderItemInput {
             quantity: self.quantity,
             unit_price_cents: self.unit_price_cents,
             discount_cents,
+            parent_item_id: self.parent_item_id,
+            parent_item_index: self.parent_item_index,
         })
     }
+}
+
+fn validate_indexed_items(items: &[ValidatedServiceOrderItemInput]) -> AppResult<()> {
+    for (idx, item) in items.iter().enumerate() {
+        if let Some(parent_idx) = item.parent_item_index
+            && (item.kind != ServiceOrderItemKind::Part
+                || parent_idx >= idx
+                || items[parent_idx].kind != ServiceOrderItemKind::Service)
+        {
+            return Err(AppError::validation(
+                "parentItemIndex",
+                "O serviço vinculado à peça é inválido.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -272,6 +314,7 @@ impl CreateServiceOrderInput {
         for item in self.items {
             items.push(item.validate_and_normalize()?);
         }
+        validate_indexed_items(&items)?;
 
         Ok(ValidatedCreateServiceOrderInput {
             vehicle_id: self.vehicle_id,
@@ -295,6 +338,8 @@ pub struct UpdateServiceOrderInput {
     pub discount_cents: i64,
     pub footer_notes: Option<String>,
     pub due_at: Option<String>,
+    #[serde(default)]
+    pub items: Option<Vec<ServiceOrderItemInput>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,6 +351,7 @@ pub struct ValidatedUpdateServiceOrderInput {
     pub discount_cents: i64,
     pub footer_notes: Option<String>,
     pub due_at: Option<String>,
+    pub items: Option<Vec<ValidatedServiceOrderItemInput>>,
 }
 
 impl UpdateServiceOrderInput {
@@ -325,6 +371,18 @@ impl UpdateServiceOrderInput {
             ));
         }
 
+        let items = match self.items {
+            Some(raw_items) => {
+                let mut validated_items = Vec::with_capacity(raw_items.len());
+                for item in raw_items {
+                    validated_items.push(item.validate_and_normalize()?);
+                }
+                validate_indexed_items(&validated_items)?;
+                Some(validated_items)
+            }
+            None => None,
+        };
+
         Ok(ValidatedUpdateServiceOrderInput {
             vehicle_id: self.vehicle_id,
             status: self.status,
@@ -333,6 +391,7 @@ impl UpdateServiceOrderInput {
             discount_cents: self.discount_cents,
             footer_notes: normalize_optional_text(self.footer_notes),
             due_at: normalize_optional_text(self.due_at),
+            items,
         })
     }
 }
@@ -460,6 +519,7 @@ mod tests {
         ServiceOrderItem {
             id,
             service_order_id: 1,
+            parent_item_id: None,
             kind,
             description: "Item".to_string(),
             quantity,
@@ -525,6 +585,8 @@ mod tests {
             quantity: 0,
             unit_price_cents: 1_000,
             discount_cents: None,
+            parent_item_id: None,
+            parent_item_index: None,
         };
         assert!(neg_qty.validate_and_normalize().is_err());
 
@@ -534,6 +596,8 @@ mod tests {
             quantity: 1,
             unit_price_cents: -1,
             discount_cents: None,
+            parent_item_id: None,
+            parent_item_index: None,
         };
         assert!(neg_price.validate_and_normalize().is_err());
 
@@ -543,6 +607,8 @@ mod tests {
             quantity: 2,
             unit_price_cents: 1_000,
             discount_cents: Some(2_001),
+            parent_item_id: None,
+            parent_item_index: None,
         };
         assert!(excess_discount.validate_and_normalize().is_err());
     }
