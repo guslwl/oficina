@@ -4,12 +4,14 @@ import { invokeCommand } from "./client";
 export interface ListVehiclesParams {
   clientId?: number | null;
   search?: string;
+  includeArchived?: boolean;
 }
 
 export function listVehicles(params?: ListVehiclesParams): Promise<VehicleWithClient[]> {
   return invokeCommand<VehicleWithClient[]>("list_vehicles", {
     clientId: params?.clientId ?? null,
     search: params?.search?.trim() ? params.search.trim() : null,
+    ...(params?.includeArchived ? { includeArchived: true } : {}),
   });
 }
 
@@ -27,4 +29,8 @@ export function updateVehicle(id: number, input: VehicleInput): Promise<Vehicle>
 
 export function archiveVehicle(id: number): Promise<void> {
   return invokeCommand<void>("archive_vehicle", { id });
+}
+
+export function unarchiveVehicle(id: number): Promise<Vehicle> {
+  return invokeCommand<Vehicle>("unarchive_vehicle", { id });
 }

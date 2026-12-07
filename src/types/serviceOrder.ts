@@ -72,6 +72,7 @@ export interface ServiceOrderListItem {
   dueAt: string | null;
   completedAt: string | null;
   updatedAt: string;
+  archivedAt: string | null;
 }
 
 export interface ServiceOrderDetail {

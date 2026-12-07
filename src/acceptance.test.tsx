@@ -58,24 +58,42 @@ function buildOrderDetail(state: MockBackendState, orderId: number): ServiceOrde
   return { order, vehicle, client, items, totals };
 }
 
-function buildOrderListItem(state: MockBackendState, order: ServiceOrder): ServiceOrderListItem {
-  const detail = buildOrderDetail(state, order.id);
+function buildOrderListItem(
+  state: MockBackendState,
+  order: ServiceOrder,
+  includeArchived = false,
+): ServiceOrderListItem {
+  const vehicle = state.vehicles.find(
+    (v) => v.id === order.vehicleId && (includeArchived || v.archivedAt === null),
+  );
+  if (!vehicle) {
+    throw { code: "NOT_FOUND", message: "Veículo não encontrado." };
+  }
+  const client = state.clients.find(
+    (c) => c.id === vehicle.clientId && (includeArchived || c.archivedAt === null),
+  );
+  if (!client) {
+    throw { code: "NOT_FOUND", message: "Cliente não encontrado." };
+  }
+  const items = state.items.filter((i) => i.serviceOrderId === order.id);
+  const totals = computeServiceOrderTotals(items, order.discountCents);
   return {
     id: order.id,
-    vehicleId: detail.vehicle.id,
-    vehiclePlate: detail.vehicle.plate,
-    vehicleBrand: detail.vehicle.brand,
-    vehicleModel: detail.vehicle.model,
-    clientId: detail.client.id,
-    clientName: detail.client.name,
+    vehicleId: vehicle.id,
+    vehiclePlate: vehicle.plate,
+    vehicleBrand: vehicle.brand,
+    vehicleModel: vehicle.model,
+    clientId: client.id,
+    clientName: client.name,
     status: order.status,
     description: order.description,
     discountCents: order.discountCents,
-    totalCents: detail.totals.totalCents,
+    totalCents: totals.totalCents,
     openedAt: order.openedAt,
     dueAt: order.dueAt,
     completedAt: order.completedAt,
     updatedAt: order.updatedAt,
+    archivedAt: order.archivedAt,
   };
 }
 
@@ -187,14 +205,17 @@ function createStatefulMockIPC() {
       }
       case "list_clients": {
         const term = typeof args.search === "string" ? args.search.trim().toLowerCase() : "";
-        return state.clients.filter(
-          (c) =>
-            c.archivedAt === null &&
-            (!term ||
-              c.name.toLowerCase().includes(term) ||
-              c.phone.toLowerCase().includes(term) ||
-              (c.document ?? "").toLowerCase().includes(term)),
-        );
+        const includeArchived = args.includeArchived === true;
+        return state.clients
+          .filter(
+            (c) =>
+              (includeArchived || c.archivedAt === null) &&
+              (!term ||
+                c.name.toLowerCase().includes(term) ||
+                c.phone.toLowerCase().includes(term) ||
+                (c.document ?? "").toLowerCase().includes(term)),
+          )
+          .sort((a, b) => Number(a.archivedAt !== null) - Number(b.archivedAt !== null));
       }
       case "create_client": {
         const input = args.input as ClientInput;
@@ -249,13 +270,25 @@ function createStatefulMockIPC() {
         client.archivedAt = "2026-12-07T13:00:00Z";
         return null;
       }
+      case "unarchive_client": {
+        const id = args.id as number;
+        const client = state.clients.find((c) => c.id === id && c.archivedAt !== null);
+        if (!client) {
+          throw { code: "NOT_FOUND", message: "Cliente arquivado não encontrado." };
+        }
+        client.archivedAt = null;
+        return client;
+      }
       case "list_vehicles": {
         const term = typeof args.search === "string" ? args.search.trim().toLowerCase() : "";
         const clientId = typeof args.clientId === "number" ? args.clientId : null;
+        const includeArchived = args.includeArchived === true;
         const results: VehicleWithClient[] = [];
         for (const v of state.vehicles) {
-          if (v.archivedAt !== null) continue;
-          const client = state.clients.find((c) => c.id === v.clientId && c.archivedAt === null);
+          if (!includeArchived && v.archivedAt !== null) continue;
+          const client = state.clients.find(
+            (c) => c.id === v.clientId && (includeArchived || c.archivedAt === null),
+          );
           if (!client) continue;
           if (clientId !== null && v.clientId !== clientId) continue;
           if (
@@ -269,7 +302,9 @@ function createStatefulMockIPC() {
           }
           results.push({ ...v, clientName: client.name });
         }
-        return results;
+        return results.sort(
+          (a, b) => Number(a.archivedAt !== null) - Number(b.archivedAt !== null),
+        );
       }
       case "create_vehicle": {
         const input = args.input as VehicleInput;
@@ -346,20 +381,41 @@ function createStatefulMockIPC() {
         vehicle.archivedAt = "2026-12-07T13:00:00Z";
         return null;
       }
+      case "unarchive_vehicle": {
+        const id = args.id as number;
+        const vehicle = state.vehicles.find((v) => v.id === id && v.archivedAt !== null);
+        if (!vehicle) {
+          throw { code: "NOT_FOUND", message: "Veículo arquivado não encontrado." };
+        }
+        const parentClient = state.clients.find(
+          (c) => c.id === vehicle.clientId && c.archivedAt === null,
+        );
+        if (!parentClient) {
+          throw {
+            code: "CONFLICT",
+            message:
+              "Não é possível desarquivar o veículo enquanto o cliente vinculado estiver arquivado. Desarquive o cliente primeiro.",
+          };
+        }
+        vehicle.archivedAt = null;
+        return vehicle;
+      }
       case "list_service_orders": {
         const status = args.status as ServiceOrderStatus | null;
         const term = typeof args.search === "string" ? args.search.trim().toLowerCase() : "";
+        const includeArchived = args.includeArchived === true;
         return state.orders
-          .filter((o) => o.archivedAt === null)
+          .filter((o) => includeArchived || o.archivedAt === null)
           .filter((o) => !status || o.status === status)
-          .map((o) => buildOrderListItem(state, o))
+          .map((o) => buildOrderListItem(state, o, includeArchived))
           .filter(
             (item) =>
               !term ||
               item.vehiclePlate.toLowerCase().includes(term) ||
               item.clientName.toLowerCase().includes(term) ||
               item.description.toLowerCase().includes(term),
-          );
+          )
+          .sort((a, b) => Number(a.archivedAt !== null) - Number(b.archivedAt !== null));
       }
       case "get_service_order_detail": {
         const id = args.id as number;
@@ -467,6 +523,28 @@ function createStatefulMockIPC() {
         }
         order.archivedAt = "2026-12-07T15:00:00Z";
         return null;
+      }
+      case "unarchive_service_order": {
+        const id = args.id as number;
+        const order = state.orders.find((o) => o.id === id && o.archivedAt !== null);
+        if (!order) {
+          throw { code: "NOT_FOUND", message: "Ordem de serviço arquivada não encontrada." };
+        }
+        const parentVehicle = state.vehicles.find(
+          (v) => v.id === order.vehicleId && v.archivedAt === null,
+        );
+        const parentClient = parentVehicle
+          ? state.clients.find((c) => c.id === parentVehicle.clientId && c.archivedAt === null)
+          : undefined;
+        if (!parentVehicle || !parentClient) {
+          throw {
+            code: "CONFLICT",
+            message:
+              "Não é possível desarquivar a ordem de serviço enquanto o veículo ou cliente vinculado estiver arquivado.",
+          };
+        }
+        order.archivedAt = null;
+        return order;
       }
       default:
         return null;
@@ -892,5 +970,153 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     expect(within(printDialog).getByText("Alinhamento")).toBeInTheDocument();
     expect(within(printDialog).getByText("Peças avulsas")).toBeInTheDocument();
     expect(within(printDialog).getByText("Palheta avulsa")).toBeInTheDocument();
+  }, 15000);
+
+  it("allows viewing and unarchiving archived records across Clientes, Veículos, and Ordens de Serviço with conflict feedback", async () => {
+    const user = userEvent.setup();
+    const state = createStatefulMockIPC();
+
+    // Add an archived client with an archived vehicle and archived OS, plus a standalone archived client
+    state.clients.push({
+      id: 2,
+      name: "Pedro Arquivado",
+      phone: "(11) 91111-2222",
+      document: null,
+      email: null,
+      notes: null,
+      createdAt: "2026-12-01T10:00:00Z",
+      updatedAt: "2026-12-02T10:00:00Z",
+      archivedAt: "2026-12-05T10:00:00Z",
+    });
+    state.vehicles.push({
+      id: 2,
+      clientId: 2,
+      plate: "OLD1234",
+      brand: "Ford",
+      model: "Fiesta",
+      year: 2016,
+      color: "Preto",
+      mileage: 90000,
+      notes: null,
+      createdAt: "2026-12-01T10:00:00Z",
+      updatedAt: "2026-12-02T10:00:00Z",
+      archivedAt: "2026-12-04T10:00:00Z",
+    });
+    state.orders.push({
+      id: 20,
+      vehicleId: 2,
+      status: "completed",
+      description: "Revisão arquivada",
+      diagnosis: null,
+      discountCents: 0,
+      footerNotes: null,
+      openedAt: "2026-12-01T10:00:00Z",
+      dueAt: null,
+      completedAt: "2026-12-02T10:00:00Z",
+      updatedAt: "2026-12-03T10:00:00Z",
+      archivedAt: "2026-12-03T15:00:00Z",
+    });
+
+    render(<App />);
+    const nav = screen.getByRole("navigation", { name: /Navegação principal/i });
+
+    // 1. Check Ordens de Serviço: hidden by default, shown when toggled, CONFLICT while vehicle is archived
+    await user.click(within(nav).getByRole("button", { name: "Ordens de Serviço" }));
+    expect(await screen.findByText("#10")).toBeInTheDocument();
+    expect(screen.queryByText("#20")).not.toBeInTheDocument();
+
+    await user.click(screen.getByLabelText("Mostrar arquivados"));
+    expect(await screen.findByText("#20")).toBeInTheDocument();
+    const os20Row = screen.getByText("#20").closest("tr");
+    expect(os20Row).not.toBeNull();
+    if (os20Row) {
+      expect(within(os20Row).getByText("Arquivado")).toBeInTheDocument();
+      expect(within(os20Row).queryByRole("button", { name: "Editar" })).not.toBeInTheDocument();
+      await user.click(within(os20Row).getByRole("button", { name: "Desarquivar" }));
+    }
+    const unarchiveOsDialog = screen.getByRole("dialog", { name: "Desarquivar Ordem de Serviço" });
+    await user.click(within(unarchiveOsDialog).getByRole("button", { name: "Desarquivar OS" }));
+    expect(
+      await within(unarchiveOsDialog).findByText(
+        /Não é possível desarquivar a ordem de serviço enquanto o veículo ou cliente vinculado estiver arquivado/i,
+      ),
+    ).toBeInTheDocument();
+    await user.click(within(unarchiveOsDialog).getByRole("button", { name: "Cancelar" }));
+
+    // 2. Check Veículos: hidden by default, shown when toggled, CONFLICT while client is archived
+    await user.click(within(nav).getByRole("button", { name: "Veículos" }));
+    expect(await screen.findByText("ABC1D23")).toBeInTheDocument();
+    expect(screen.queryByText("OLD-1234")).not.toBeInTheDocument();
+
+    await user.click(screen.getByLabelText("Mostrar arquivados"));
+    expect(await screen.findByText("OLD-1234")).toBeInTheDocument();
+    const oldVehicleRow = screen.getByText("OLD-1234").closest("tr");
+    expect(oldVehicleRow).not.toBeNull();
+    if (oldVehicleRow) {
+      expect(within(oldVehicleRow).getByText("Arquivado")).toBeInTheDocument();
+      await user.click(within(oldVehicleRow).getByRole("button", { name: "Desarquivar" }));
+    }
+    const unarchiveVehicleDialog = screen.getByRole("dialog", { name: "Desarquivar Veículo" });
+    await user.click(
+      within(unarchiveVehicleDialog).getByRole("button", { name: "Desarquivar Veículo" }),
+    );
+    expect(
+      await within(unarchiveVehicleDialog).findByText(
+        /Não é possível desarquivar o veículo enquanto o cliente vinculado estiver arquivado/i,
+      ),
+    ).toBeInTheDocument();
+    await user.click(within(unarchiveVehicleDialog).getByRole("button", { name: "Cancelar" }));
+
+    // 3. Unarchive client Pedro Arquivado in Clientes
+    await user.click(within(nav).getByRole("button", { name: "Clientes" }));
+    expect(await screen.findByText("Mariana Costa")).toBeInTheDocument();
+    expect(screen.queryByText("Pedro Arquivado")).not.toBeInTheDocument();
+
+    await user.click(screen.getByLabelText("Mostrar arquivados"));
+    expect(await screen.findByText("Pedro Arquivado")).toBeInTheDocument();
+    const pedroRow = screen.getByText("Pedro Arquivado").closest("tr");
+    expect(pedroRow).not.toBeNull();
+    if (pedroRow) {
+      expect(within(pedroRow).getByText("Arquivado")).toBeInTheDocument();
+      await user.click(within(pedroRow).getByRole("button", { name: "Desarquivar" }));
+    }
+    const unarchiveClientDialog = screen.getByRole("dialog", { name: "Desarquivar Cliente" });
+    await user.click(
+      within(unarchiveClientDialog).getByRole("button", { name: "Desarquivar Cliente" }),
+    );
+    expect(await screen.findByText("Pedro Arquivado")).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Mostrar arquivados"));
+    expect(await screen.findByText("Pedro Arquivado")).toBeInTheDocument();
+
+    // 4. Now unarchive vehicle OLD-1234 succeeds
+    await user.click(within(nav).getByRole("button", { name: "Veículos" }));
+    await user.click(await screen.findByLabelText("Mostrar arquivados"));
+    const oldVehicleRow2 = (await screen.findByText("OLD-1234")).closest("tr");
+    if (oldVehicleRow2) {
+      await user.click(within(oldVehicleRow2).getByRole("button", { name: "Desarquivar" }));
+    }
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Desarquivar Veículo" })).getByRole("button", {
+        name: "Desarquivar Veículo",
+      }),
+    );
+    await user.click(screen.getByLabelText("Mostrar arquivados"));
+    expect(await screen.findByText("OLD-1234")).toBeInTheDocument();
+
+    // 5. Now unarchive OS #20 succeeds
+    await user.click(within(nav).getByRole("button", { name: "Ordens de Serviço" }));
+    await user.click(await screen.findByLabelText("Mostrar arquivados"));
+    const os20Row2 = (await screen.findByText("#20")).closest("tr");
+    if (os20Row2) {
+      await user.click(within(os20Row2).getByRole("button", { name: "Desarquivar" }));
+    }
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Desarquivar Ordem de Serviço" })).getByRole(
+        "button",
+        { name: "Desarquivar OS" },
+      ),
+    );
+    await user.click(screen.getByLabelText("Mostrar arquivados"));
+    expect(await screen.findByText("#20")).toBeInTheDocument();
   }, 15000);
 });

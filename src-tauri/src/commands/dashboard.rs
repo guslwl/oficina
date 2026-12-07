@@ -41,7 +41,7 @@ pub fn get_dashboard_summary_db(conn: &Connection) -> AppResult<DashboardSummary
         |row| row.get(0),
     )?;
 
-    let recent_orders = fetch_list_items_with_query(conn, None, None, Some(5))?;
+    let recent_orders = fetch_list_items_with_query(conn, None, None, Some(5), false)?;
 
     Ok(DashboardSummary {
         open_count,

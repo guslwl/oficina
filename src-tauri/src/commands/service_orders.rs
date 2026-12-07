@@ -110,6 +110,7 @@ struct RawListRow {
     due_at: Option<String>,
     completed_at: Option<String>,
     updated_at: String,
+    archived_at: Option<String>,
 }
 
 fn load_items_by_order(
@@ -148,19 +149,26 @@ pub(crate) fn fetch_list_items_with_query(
     status: Option<ServiceOrderStatus>,
     search: Option<String>,
     limit: Option<i64>,
+    include_archived: bool,
 ) -> AppResult<Vec<ServiceOrderListItem>> {
     let trimmed_search = search
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let mut sql = String::from(
+    let base_where = if include_archived {
+        "WHERE 1 = 1"
+    } else {
+        "WHERE so.archived_at IS NULL AND v.archived_at IS NULL AND c.archived_at IS NULL"
+    };
+
+    let mut sql = format!(
         "SELECT so.id, so.vehicle_id, v.plate, v.brand, v.model,
                 c.id, c.name, so.status, so.description, so.discount_cents,
-                so.opened_at, so.due_at, so.completed_at, so.updated_at
+                so.opened_at, so.due_at, so.completed_at, so.updated_at, so.archived_at
          FROM service_orders so
          JOIN vehicles v ON v.id = so.vehicle_id
          JOIN clients c ON c.id = v.client_id
-         WHERE so.archived_at IS NULL AND v.archived_at IS NULL AND c.archived_at IS NULL",
+         {base_where}"
     );
 
     let mut bound: Vec<rusqlite::types::Value> = Vec::new();
@@ -184,7 +192,7 @@ pub(crate) fn fetch_list_items_with_query(
         );
     }
 
-    sql.push_str(" ORDER BY so.updated_at DESC, so.id DESC");
+    sql.push_str(" ORDER BY (so.archived_at IS NOT NULL) ASC, so.updated_at DESC, so.id DESC");
     if let Some(lim) = limit {
         bound.push(lim.into());
         let _ = write!(sql, " LIMIT ?{}", bound.len());
@@ -208,6 +216,7 @@ pub(crate) fn fetch_list_items_with_query(
             due_at: row.get(11)?,
             completed_at: row.get(12)?,
             updated_at: row.get(13)?,
+            archived_at: row.get(14)?,
         })
     })?;
 
@@ -243,10 +252,20 @@ pub(crate) fn fetch_list_items_with_query(
             due_at: raw.due_at,
             completed_at: raw.completed_at,
             updated_at: raw.updated_at,
+            archived_at: raw.archived_at,
         });
     }
 
     Ok(result)
+}
+
+pub fn list_service_orders_filtered_db(
+    conn: &Connection,
+    status: Option<ServiceOrderStatus>,
+    search: Option<String>,
+    include_archived: bool,
+) -> AppResult<Vec<ServiceOrderListItem>> {
+    fetch_list_items_with_query(conn, status, search, None, include_archived)
 }
 
 pub fn list_service_orders_db(
@@ -254,7 +273,7 @@ pub fn list_service_orders_db(
     status: Option<ServiceOrderStatus>,
     search: Option<String>,
 ) -> AppResult<Vec<ServiceOrderListItem>> {
-    fetch_list_items_with_query(conn, status, search, None)
+    fetch_list_items_with_query(conn, status, search, None, false)
 }
 
 pub fn get_service_order_detail_db(conn: &Connection, id: i64) -> AppResult<ServiceOrderDetail> {
@@ -547,6 +566,53 @@ pub fn archive_service_order_db(conn: &Connection, id: i64) -> AppResult<()> {
     Ok(())
 }
 
+pub fn unarchive_service_order_db(conn: &Connection, id: i64) -> AppResult<ServiceOrder> {
+    let vehicle_id: Option<i64> = conn
+        .query_row(
+            "SELECT vehicle_id FROM service_orders WHERE id = ?1 AND archived_at IS NOT NULL",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    let Some(vehicle_id) = vehicle_id else {
+        return Err(AppError::not_found(
+            "Ordem de serviço arquivada não encontrada.",
+        ));
+    };
+
+    let parents_active: bool = conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1
+            FROM vehicles v
+            JOIN clients c ON c.id = v.client_id
+            WHERE v.id = ?1 AND v.archived_at IS NULL AND c.archived_at IS NULL
+        )",
+        [vehicle_id],
+        |row| row.get(0),
+    )?;
+    if !parents_active {
+        return Err(AppError::conflict(
+            "Não é possível desarquivar a ordem de serviço enquanto o veículo ou cliente vinculado estiver arquivado.",
+        ));
+    }
+
+    let affected = conn.execute(
+        "UPDATE service_orders
+         SET archived_at = NULL,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1 AND archived_at IS NOT NULL",
+        [id],
+    )?;
+    if affected == 0 {
+        return Err(AppError::not_found(
+            "Ordem de serviço arquivada não encontrada.",
+        ));
+    }
+
+    get_active_service_order_row(conn, id)
+}
+
 pub fn add_service_order_item_db(
     conn: &mut Connection,
     service_order_id: i64,
@@ -721,9 +787,10 @@ pub fn list_service_orders(
     state: State<'_, DbState>,
     status: Option<ServiceOrderStatus>,
     search: Option<String>,
+    include_archived: Option<bool>,
 ) -> AppResult<Vec<ServiceOrderListItem>> {
     let conn = state.conn()?;
-    list_service_orders_db(&conn, status, search)
+    list_service_orders_filtered_db(&conn, status, search, include_archived.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -768,6 +835,12 @@ pub fn update_service_order_status(
 pub fn archive_service_order(state: State<'_, DbState>, id: i64) -> AppResult<()> {
     let conn = state.conn()?;
     archive_service_order_db(&conn, id)
+}
+
+#[tauri::command]
+pub fn unarchive_service_order(state: State<'_, DbState>, id: i64) -> AppResult<ServiceOrder> {
+    let conn = state.conn()?;
+    unarchive_service_order_db(&conn, id)
 }
 
 #[tauri::command]
@@ -1234,6 +1307,104 @@ mod tests {
         let after_remove = remove_service_order_item_db(&mut conn, svc_id)?;
         assert_eq!(after_remove.items.len(), 0);
         assert_eq!(after_remove.totals.total_cents, 0);
+
+        Ok(())
+    }
+
+    #[test]
+    fn list_service_orders_filtered_and_unarchive_guards() -> AppResult<()> {
+        use crate::commands::clients::{archive_client_db, unarchive_client_db};
+        use crate::commands::vehicles::{archive_vehicle_db, unarchive_vehicle_db};
+
+        let mut conn = open_in_memory_db()?;
+        let client = create_client_db(
+            &conn,
+            ClientInput {
+                name: "Patricia".to_string(),
+                phone: None,
+                document: None,
+                email: None,
+                notes: None,
+            },
+        )?;
+        let vehicle = create_vehicle_db(
+            &conn,
+            VehicleInput {
+                client_id: client.id,
+                plate: "NOP4Q56".to_string(),
+                brand: "Renault".to_string(),
+                model: "Sandero".to_string(),
+                year: Some(2021),
+                color: None,
+                mileage: None,
+                notes: None,
+            },
+        )?;
+        let os = create_service_order_db(
+            &mut conn,
+            CreateServiceOrderInput {
+                vehicle_id: vehicle.id,
+                description: "Revisão completa".to_string(),
+                diagnosis: None,
+                discount_cents: Some(0),
+                footer_notes: None,
+                due_at: None,
+                items: vec![ServiceOrderItemInput {
+                    kind: ServiceOrderItemKind::Service,
+                    description: "Mão de obra".to_string(),
+                    quantity: 1,
+                    unit_price_cents: 10_000,
+                    discount_cents: Some(0),
+                    parent_item_id: None,
+                    parent_item_index: None,
+                }],
+            },
+        )?;
+
+        archive_service_order_db(&conn, os.order.id)?;
+        archive_vehicle_db(&conn, vehicle.id)?;
+        archive_client_db(&conn, client.id)?;
+
+        // Default list excludes archived
+        assert_eq!(list_service_orders_db(&conn, None, None)?.len(), 0);
+
+        // include_archived = true returns archived order even when vehicle & client are archived
+        let all_orders = list_service_orders_filtered_db(&conn, None, None, true)?;
+        assert_eq!(all_orders.len(), 1);
+        assert_eq!(all_orders[0].id, os.order.id);
+        assert!(all_orders[0].archived_at.is_some());
+        assert_eq!(all_orders[0].total_cents, 10_000);
+
+        // Cannot unarchive while client and vehicle are archived
+        let Err(conflict_both) = unarchive_service_order_db(&conn, os.order.id) else {
+            panic!("expected CONFLICT when client and vehicle are archived");
+        };
+        assert_eq!(conflict_both.payload().code, "CONFLICT");
+
+        // Still cannot unarchive when only client is active and vehicle is archived
+        unarchive_client_db(&conn, client.id)?;
+        let Err(conflict_vehicle) = unarchive_service_order_db(&conn, os.order.id) else {
+            panic!("expected CONFLICT when vehicle is archived");
+        };
+        assert_eq!(conflict_vehicle.payload().code, "CONFLICT");
+
+        // Unarchive vehicle, then OS can be unarchived
+        unarchive_vehicle_db(&conn, vehicle.id)?;
+        let restored = unarchive_service_order_db(&conn, os.order.id)?;
+        assert_eq!(restored.id, os.order.id);
+        assert!(restored.archived_at.is_none());
+        assert_eq!(list_service_orders_db(&conn, None, None)?.len(), 1);
+
+        // Unarchiving active or missing OS returns NOT_FOUND
+        let Err(not_found_active) = unarchive_service_order_db(&conn, os.order.id) else {
+            panic!("expected NOT_FOUND when unarchiving active OS");
+        };
+        assert_eq!(not_found_active.payload().code, "NOT_FOUND");
+
+        let Err(not_found_missing) = unarchive_service_order_db(&conn, 999_999) else {
+            panic!("expected NOT_FOUND when unarchiving missing OS");
+        };
+        assert_eq!(not_found_missing.payload().code, "NOT_FOUND");
 
         Ok(())
     }

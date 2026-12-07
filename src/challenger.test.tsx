@@ -266,6 +266,7 @@ describe("Challenger Probes: Print/PDF, Modal, and Form Error Contracts", () => 
               dueAt: detail.order.dueAt,
               completedAt: detail.order.completedAt,
               updatedAt: detail.order.updatedAt,
+              archivedAt: detail.order.archivedAt,
             },
           ];
         case "list_vehicles":

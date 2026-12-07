@@ -1,8 +1,15 @@
-import { Archive, Pencil, Plus, Search } from "lucide-react";
+import { Archive, ArchiveRestore, Pencil, Plus, Search } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { listClients } from "../api/clients";
-import { archiveVehicle, createVehicle, listVehicles, updateVehicle } from "../api/vehicles";
+import {
+  archiveVehicle,
+  createVehicle,
+  listVehicles,
+  unarchiveVehicle,
+  updateVehicle,
+} from "../api/vehicles";
 import { ClientComboBox } from "../components/clients/ClientComboBox";
+import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Modal } from "../components/ui/Modal";
@@ -37,6 +44,7 @@ export function VehiclesPage() {
   const [vehicles, setVehicles] = useState<VehicleWithClient[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [search, setSearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
 
@@ -51,12 +59,16 @@ export function VehiclesPage() {
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
 
-  const loadData = useCallback(async (searchTerm: string) => {
+  const [unarchiveTarget, setUnarchiveTarget] = useState<VehicleWithClient | null>(null);
+  const [unarchiving, setUnarchiving] = useState(false);
+  const [unarchiveError, setUnarchiveError] = useState<string | null>(null);
+
+  const loadData = useCallback(async (searchTerm: string, includeArchived: boolean) => {
     setLoading(true);
     setPageError(null);
     try {
       const [vehiclesData, clientsData] = await Promise.all([
-        listVehicles({ search: searchTerm }),
+        listVehicles({ search: searchTerm, includeArchived }),
         listClients(),
       ]);
       setVehicles(vehiclesData);
@@ -71,8 +83,8 @@ export function VehiclesPage() {
   }, []);
 
   useEffect(() => {
-    void loadData(search);
-  }, [loadData, search]);
+    void loadData(search, showArchived);
+  }, [loadData, search, showArchived]);
 
   function openCreateModal() {
     setEditingVehicle(null);
@@ -178,7 +190,7 @@ export function VehiclesPage() {
         await createVehicle(input);
       }
       setFormOpen(false);
-      await loadData(search);
+      await loadData(search, showArchived);
     } catch (err) {
       if (err instanceof AppError) {
         if (err.field) {
@@ -203,13 +215,32 @@ export function VehiclesPage() {
     try {
       await archiveVehicle(archiveTarget.id);
       setArchiveTarget(null);
-      await loadData(search);
+      await loadData(search, showArchived);
     } catch (err) {
       setArchiveError(
         err instanceof AppError ? err.message : "Não foi possível arquivar o veículo.",
       );
     } finally {
       setArchiving(false);
+    }
+  }
+
+  async function handleConfirmUnarchive() {
+    if (!unarchiveTarget) {
+      return;
+    }
+    setUnarchiving(true);
+    setUnarchiveError(null);
+    try {
+      await unarchiveVehicle(unarchiveTarget.id);
+      setUnarchiveTarget(null);
+      await loadData(search, showArchived);
+    } catch (err) {
+      setUnarchiveError(
+        err instanceof AppError ? err.message : "Não foi possível desarquivar o veículo.",
+      );
+    } finally {
+      setUnarchiving(false);
     }
   }
 
@@ -247,6 +278,16 @@ export function VehiclesPage() {
             className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
           />
         </div>
+
+        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 select-none hover:bg-slate-50">
+          <input
+            type="checkbox"
+            checked={showArchived}
+            onChange={(e) => setShowArchived(e.target.checked)}
+            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+          />
+          <span>Mostrar arquivados</span>
+        </label>
       </div>
 
       {pageError ? (
@@ -279,47 +320,79 @@ export function VehiclesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {vehicles.map((vehicle) => (
-                  <tr key={vehicle.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-mono font-semibold text-slate-900">
-                      {formatPlate(vehicle.plate)}
-                    </td>
-                    <td className="px-4 py-3 font-medium text-slate-800">
-                      {vehicle.brand} {vehicle.model}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600">{vehicle.clientName}</td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {[vehicle.year, vehicle.color].filter(Boolean).join(" / ") || "—"}
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-slate-600">
-                      {vehicle.mileage !== null ? vehicle.mileage.toLocaleString("pt-BR") : "—"}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          icon={<Pencil className="h-3.5 w-3.5" />}
-                          onClick={() => openEditModal(vehicle)}
-                        >
-                          Editar
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          icon={<Archive className="h-3.5 w-3.5 text-red-600" />}
-                          onClick={() => {
-                            setArchiveError(null);
-                            setArchiveTarget(vehicle);
-                          }}
-                          className="text-red-600 hover:bg-red-50"
-                        >
-                          Arquivar
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {vehicles.map((vehicle) => {
+                  const isArchived = vehicle.archivedAt !== null;
+                  return (
+                    <tr
+                      key={vehicle.id}
+                      className={
+                        isArchived
+                          ? "bg-slate-50/80 text-slate-500 hover:bg-slate-100/70"
+                          : "hover:bg-slate-50/70"
+                      }
+                    >
+                      <td className="px-4 py-3 font-mono font-semibold text-slate-900">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={isArchived ? "text-slate-500" : undefined}>
+                            {formatPlate(vehicle.plate)}
+                          </span>
+                          {isArchived ? <Badge variant="neutral">Arquivado</Badge> : null}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-800">
+                        {vehicle.brand} {vehicle.model}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">{vehicle.clientName}</td>
+                      <td className="px-4 py-3 text-slate-600">
+                        {[vehicle.year, vehicle.color].filter(Boolean).join(" / ") || "—"}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-slate-600">
+                        {vehicle.mileage !== null ? vehicle.mileage.toLocaleString("pt-BR") : "—"}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {isArchived ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              icon={<ArchiveRestore className="h-3.5 w-3.5 text-emerald-700" />}
+                              onClick={() => {
+                                setUnarchiveError(null);
+                                setUnarchiveTarget(vehicle);
+                              }}
+                              className="text-emerald-700 hover:bg-emerald-50"
+                            >
+                              Desarquivar
+                            </Button>
+                          ) : (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                icon={<Pencil className="h-3.5 w-3.5" />}
+                                onClick={() => openEditModal(vehicle)}
+                              >
+                                Editar
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                icon={<Archive className="h-3.5 w-3.5 text-red-600" />}
+                                onClick={() => {
+                                  setArchiveError(null);
+                                  setArchiveTarget(vehicle);
+                                }}
+                                className="text-red-600 hover:bg-red-50"
+                              >
+                                Arquivar
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -481,6 +554,46 @@ export function VehiclesPage() {
               role="alert"
             >
               {archiveError}
+            </div>
+          ) : null}
+        </div>
+      </Modal>
+
+      <Modal
+        open={unarchiveTarget !== null}
+        onClose={() => setUnarchiveTarget(null)}
+        title="Desarquivar Veículo"
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setUnarchiveTarget(null)}
+              disabled={unarchiving}
+            >
+              Cancelar
+            </Button>
+            <Button onClick={handleConfirmUnarchive} loading={unarchiving}>
+              Desarquivar Veículo
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm text-slate-700">
+          <p>
+            Deseja desarquivar o veículo{" "}
+            <strong>
+              {unarchiveTarget?.brand} {unarchiveTarget?.model} (
+              {unarchiveTarget ? formatPlate(unarchiveTarget.plate) : ""})
+            </strong>
+            ? Ele voltará a aparecer nas listagens e seleções ativas do sistema.
+          </p>
+          {unarchiveError ? (
+            <div
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+              role="alert"
+            >
+              {unarchiveError}
             </div>
           ) : null}
         </div>

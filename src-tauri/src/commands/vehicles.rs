@@ -40,21 +40,28 @@ fn ensure_active_client(conn: &Connection, client_id: i64) -> AppResult<()> {
     Ok(())
 }
 
-pub fn list_vehicles_db(
+pub fn list_vehicles_filtered_db(
     conn: &Connection,
     client_id: Option<i64>,
     search: Option<String>,
+    include_archived: bool,
 ) -> AppResult<Vec<VehicleWithClient>> {
     let trimmed_search = search
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let mut sql = String::from(
+    let base_where = if include_archived {
+        "WHERE 1 = 1"
+    } else {
+        "WHERE v.archived_at IS NULL AND c.archived_at IS NULL"
+    };
+
+    let mut sql = format!(
         "SELECT v.id, v.client_id, v.plate, v.brand, v.model, v.year, v.color, v.mileage, v.notes,
                 v.created_at, v.updated_at, v.archived_at, c.name
          FROM vehicles v
          JOIN clients c ON c.id = v.client_id
-         WHERE v.archived_at IS NULL AND c.archived_at IS NULL",
+         {base_where}"
     );
 
     let mut bound: Vec<rusqlite::types::Value> = Vec::new();
@@ -76,7 +83,7 @@ pub fn list_vehicles_db(
         );
     }
 
-    sql.push_str(" ORDER BY v.updated_at DESC, v.id DESC");
+    sql.push_str(" ORDER BY (v.archived_at IS NOT NULL) ASC, v.updated_at DESC, v.id DESC");
 
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(bound.iter()), |row| {
@@ -91,6 +98,14 @@ pub fn list_vehicles_db(
         vehicles.push(row?);
     }
     Ok(vehicles)
+}
+
+pub fn list_vehicles_db(
+    conn: &Connection,
+    client_id: Option<i64>,
+    search: Option<String>,
+) -> AppResult<Vec<VehicleWithClient>> {
+    list_vehicles_filtered_db(conn, client_id, search, false)
 }
 
 pub fn get_vehicle_db(conn: &Connection, id: i64) -> AppResult<Vehicle> {
@@ -201,14 +216,53 @@ pub fn archive_vehicle_db(conn: &Connection, id: i64) -> AppResult<()> {
     Ok(())
 }
 
+pub fn unarchive_vehicle_db(conn: &Connection, id: i64) -> AppResult<Vehicle> {
+    let client_id: Option<i64> = conn
+        .query_row(
+            "SELECT client_id FROM vehicles WHERE id = ?1 AND archived_at IS NOT NULL",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    let Some(client_id) = client_id else {
+        return Err(AppError::not_found("Veículo arquivado não encontrado."));
+    };
+
+    let client_active: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM clients WHERE id = ?1 AND archived_at IS NULL)",
+        [client_id],
+        |row| row.get(0),
+    )?;
+    if !client_active {
+        return Err(AppError::conflict(
+            "Não é possível desarquivar o veículo enquanto o cliente vinculado estiver arquivado. Desarquive o cliente primeiro.",
+        ));
+    }
+
+    let affected = conn.execute(
+        "UPDATE vehicles
+         SET archived_at = NULL,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1 AND archived_at IS NOT NULL",
+        [id],
+    )?;
+    if affected == 0 {
+        return Err(AppError::not_found("Veículo arquivado não encontrado."));
+    }
+
+    get_vehicle_db(conn, id)
+}
+
 #[tauri::command]
 pub fn list_vehicles(
     state: State<'_, DbState>,
     client_id: Option<i64>,
     search: Option<String>,
+    include_archived: Option<bool>,
 ) -> AppResult<Vec<VehicleWithClient>> {
     let conn = state.conn()?;
-    list_vehicles_db(&conn, client_id, search)
+    list_vehicles_filtered_db(&conn, client_id, search, include_archived.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -237,6 +291,12 @@ pub fn update_vehicle(
 pub fn archive_vehicle(state: State<'_, DbState>, id: i64) -> AppResult<()> {
     let conn = state.conn()?;
     archive_vehicle_db(&conn, id)
+}
+
+#[tauri::command]
+pub fn unarchive_vehicle(state: State<'_, DbState>, id: i64) -> AppResult<Vehicle> {
+    let conn = state.conn()?;
+    unarchive_vehicle_db(&conn, id)
 }
 
 #[cfg(test)]
@@ -352,6 +412,75 @@ mod tests {
         archive_service_order_db(&conn, os.order.id)?;
         archive_vehicle_db(&conn, vehicle.id)?;
         assert!(get_vehicle_db(&conn, vehicle.id).is_err());
+
+        Ok(())
+    }
+
+    #[test]
+    fn list_vehicles_filtered_and_unarchive_guards() -> AppResult<()> {
+        use crate::commands::clients::{archive_client_db, unarchive_client_db};
+
+        let conn = open_in_memory_db()?;
+        let client = create_client_db(
+            &conn,
+            ClientInput {
+                name: "Mariana".to_string(),
+                phone: None,
+                document: None,
+                email: None,
+                notes: None,
+            },
+        )?;
+        let vehicle = create_vehicle_db(
+            &conn,
+            VehicleInput {
+                client_id: client.id,
+                plate: "JKL1M23".to_string(),
+                brand: "Fiat".to_string(),
+                model: "Cronos".to_string(),
+                year: Some(2023),
+                color: None,
+                mileage: None,
+                notes: None,
+            },
+        )?;
+
+        archive_vehicle_db(&conn, vehicle.id)?;
+        archive_client_db(&conn, client.id)?;
+
+        // Default list excludes archived
+        assert_eq!(list_vehicles_db(&conn, None, None)?.len(), 0);
+
+        // include_archived = true returns vehicle even when parent client is archived
+        let all_vehicles = list_vehicles_filtered_db(&conn, None, None, true)?;
+        assert_eq!(all_vehicles.len(), 1);
+        assert_eq!(all_vehicles[0].vehicle.id, vehicle.id);
+        assert!(all_vehicles[0].vehicle.archived_at.is_some());
+        assert_eq!(all_vehicles[0].client_name, "Mariana");
+
+        // Cannot unarchive vehicle while parent client is archived
+        let Err(conflict) = unarchive_vehicle_db(&conn, vehicle.id) else {
+            panic!("expected CONFLICT when parent client is archived");
+        };
+        assert_eq!(conflict.payload().code, "CONFLICT");
+
+        // Unarchive client first, then unarchive vehicle succeeds
+        unarchive_client_db(&conn, client.id)?;
+        let restored = unarchive_vehicle_db(&conn, vehicle.id)?;
+        assert_eq!(restored.id, vehicle.id);
+        assert!(restored.archived_at.is_none());
+        assert_eq!(list_vehicles_db(&conn, None, None)?.len(), 1);
+
+        // Unarchiving active or missing vehicle returns NOT_FOUND
+        let Err(not_found_active) = unarchive_vehicle_db(&conn, vehicle.id) else {
+            panic!("expected NOT_FOUND when unarchiving active vehicle");
+        };
+        assert_eq!(not_found_active.payload().code, "NOT_FOUND");
+
+        let Err(not_found_missing) = unarchive_vehicle_db(&conn, 999_999) else {
+            panic!("expected NOT_FOUND when unarchiving missing vehicle");
+        };
+        assert_eq!(not_found_missing.payload().code, "NOT_FOUND");
 
         Ok(())
     }

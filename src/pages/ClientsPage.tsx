@@ -1,6 +1,13 @@
-import { Archive, Pencil, Plus, Search } from "lucide-react";
+import { Archive, ArchiveRestore, Pencil, Plus, Search } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { archiveClient, createClient, listClients, updateClient } from "../api/clients";
+import {
+  archiveClient,
+  createClient,
+  listClients,
+  unarchiveClient,
+  updateClient,
+} from "../api/clients";
+import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Modal } from "../components/ui/Modal";
@@ -27,6 +34,7 @@ const EMPTY_FORM: ClientFormState = {
 export function ClientsPage() {
   const [clients, setClients] = useState<Client[]>([]);
   const [search, setSearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
 
@@ -41,11 +49,15 @@ export function ClientsPage() {
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
 
-  const loadClients = useCallback(async (searchTerm: string) => {
+  const [unarchiveTarget, setUnarchiveTarget] = useState<Client | null>(null);
+  const [unarchiving, setUnarchiving] = useState(false);
+  const [unarchiveError, setUnarchiveError] = useState<string | null>(null);
+
+  const loadClients = useCallback(async (searchTerm: string, includeArchived: boolean) => {
     setLoading(true);
     setPageError(null);
     try {
-      const data = await listClients(searchTerm);
+      const data = await listClients(searchTerm, includeArchived);
       setClients(data);
     } catch (err) {
       setPageError(
@@ -57,8 +69,8 @@ export function ClientsPage() {
   }, []);
 
   useEffect(() => {
-    void loadClients(search);
-  }, [loadClients, search]);
+    void loadClients(search, showArchived);
+  }, [loadClients, search, showArchived]);
 
   function openCreateModal() {
     setEditingClient(null);
@@ -109,7 +121,7 @@ export function ClientsPage() {
         await createClient(input);
       }
       setFormOpen(false);
-      await loadClients(search);
+      await loadClients(search, showArchived);
     } catch (err) {
       if (err instanceof AppError) {
         if (err.field) {
@@ -134,13 +146,32 @@ export function ClientsPage() {
     try {
       await archiveClient(archiveTarget.id);
       setArchiveTarget(null);
-      await loadClients(search);
+      await loadClients(search, showArchived);
     } catch (err) {
       setArchiveError(
         err instanceof AppError ? err.message : "Não foi possível arquivar o cliente.",
       );
     } finally {
       setArchiving(false);
+    }
+  }
+
+  async function handleConfirmUnarchive() {
+    if (!unarchiveTarget) {
+      return;
+    }
+    setUnarchiving(true);
+    setUnarchiveError(null);
+    try {
+      await unarchiveClient(unarchiveTarget.id);
+      setUnarchiveTarget(null);
+      await loadClients(search, showArchived);
+    } catch (err) {
+      setUnarchiveError(
+        err instanceof AppError ? err.message : "Não foi possível desarquivar o cliente.",
+      );
+    } finally {
+      setUnarchiving(false);
     }
   }
 
@@ -171,6 +202,16 @@ export function ClientsPage() {
             className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
           />
         </div>
+
+        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 select-none hover:bg-slate-50">
+          <input
+            type="checkbox"
+            checked={showArchived}
+            onChange={(e) => setShowArchived(e.target.checked)}
+            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+          />
+          <span>Mostrar arquivados</span>
+        </label>
       </div>
 
       {pageError ? (
@@ -202,38 +243,72 @@ export function ClientsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {clients.map((client) => (
-                  <tr key={client.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-medium text-slate-900">{client.name}</td>
-                    <td className="px-4 py-3 text-slate-600">{client.phone || "—"}</td>
-                    <td className="px-4 py-3 text-slate-600">{client.document || "—"}</td>
-                    <td className="px-4 py-3 text-slate-600">{client.email || "—"}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          icon={<Pencil className="h-3.5 w-3.5" />}
-                          onClick={() => openEditModal(client)}
-                        >
-                          Editar
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          icon={<Archive className="h-3.5 w-3.5 text-red-600" />}
-                          onClick={() => {
-                            setArchiveError(null);
-                            setArchiveTarget(client);
-                          }}
-                          className="text-red-600 hover:bg-red-50"
-                        >
-                          Arquivar
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {clients.map((client) => {
+                  const isArchived = client.archivedAt !== null;
+                  return (
+                    <tr
+                      key={client.id}
+                      className={
+                        isArchived
+                          ? "bg-slate-50/80 text-slate-500 hover:bg-slate-100/70"
+                          : "hover:bg-slate-50/70"
+                      }
+                    >
+                      <td className="px-4 py-3 font-medium text-slate-900">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={isArchived ? "text-slate-500" : undefined}>
+                            {client.name}
+                          </span>
+                          {isArchived ? <Badge variant="neutral">Arquivado</Badge> : null}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">{client.phone || "—"}</td>
+                      <td className="px-4 py-3 text-slate-600">{client.document || "—"}</td>
+                      <td className="px-4 py-3 text-slate-600">{client.email || "—"}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {isArchived ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              icon={<ArchiveRestore className="h-3.5 w-3.5 text-emerald-700" />}
+                              onClick={() => {
+                                setUnarchiveError(null);
+                                setUnarchiveTarget(client);
+                              }}
+                              className="text-emerald-700 hover:bg-emerald-50"
+                            >
+                              Desarquivar
+                            </Button>
+                          ) : (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                icon={<Pencil className="h-3.5 w-3.5" />}
+                                onClick={() => openEditModal(client)}
+                              >
+                                Editar
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                icon={<Archive className="h-3.5 w-3.5 text-red-600" />}
+                                onClick={() => {
+                                  setArchiveError(null);
+                                  setArchiveTarget(client);
+                                }}
+                                className="text-red-600 hover:bg-red-50"
+                              >
+                                Arquivar
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -345,6 +420,42 @@ export function ClientsPage() {
               role="alert"
             >
               {archiveError}
+            </div>
+          ) : null}
+        </div>
+      </Modal>
+
+      <Modal
+        open={unarchiveTarget !== null}
+        onClose={() => setUnarchiveTarget(null)}
+        title="Desarquivar Cliente"
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setUnarchiveTarget(null)}
+              disabled={unarchiving}
+            >
+              Cancelar
+            </Button>
+            <Button onClick={handleConfirmUnarchive} loading={unarchiving}>
+              Desarquivar Cliente
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm text-slate-700">
+          <p>
+            Deseja desarquivar o cliente <strong>{unarchiveTarget?.name}</strong>? Ele voltará a
+            aparecer nas listagens e seleções ativas do sistema.
+          </p>
+          {unarchiveError ? (
+            <div
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+              role="alert"
+            >
+              {unarchiveError}
             </div>
           ) : null}
         </div>

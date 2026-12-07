@@ -70,6 +70,7 @@ function setupFullMockIPC() {
       dueAt: null,
       completedAt: null,
       updatedAt: "2026-12-07T10:00:00Z",
+      archivedAt: null,
     },
   ];
 

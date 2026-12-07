@@ -1,4 +1,4 @@
-import { Archive, Pencil, Plus, Printer, Search } from "lucide-react";
+import { Archive, ArchiveRestore, Pencil, Plus, Printer, Search } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { listClients } from "../api/clients";
 import {
@@ -6,6 +6,7 @@ import {
   createServiceOrder,
   getServiceOrderDetail,
   listServiceOrders,
+  unarchiveServiceOrder,
   updateServiceOrder,
 } from "../api/serviceOrders";
 import { listVehicles } from "../api/vehicles";
@@ -17,7 +18,7 @@ import {
   draftStateToItemInputs,
   itemsToDraftState,
 } from "../components/serviceOrders/serviceOrderDraft";
-import { ServiceOrderStatusBadge, STATUS_LABELS } from "../components/ui/Badge";
+import { Badge, ServiceOrderStatusBadge, STATUS_LABELS } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Modal } from "../components/ui/Modal";
@@ -61,6 +62,7 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
   const [clients, setClients] = useState<Client[]>([]);
   const [statusFilter, setStatusFilter] = useState<ServiceOrderStatus | "">("");
   const [search, setSearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
 
@@ -100,6 +102,11 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
 
+  // Unarchive modal state
+  const [unarchiveTarget, setUnarchiveTarget] = useState<ServiceOrderListItem | null>(null);
+  const [unarchiving, setUnarchiving] = useState(false);
+  const [unarchiveError, setUnarchiveError] = useState<string | null>(null);
+
   const loadOrders = useCallback(async () => {
     setLoading(true);
     setPageError(null);
@@ -108,6 +115,7 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
         listServiceOrders({
           status: statusFilter || null,
           search,
+          includeArchived: showArchived,
         }),
         listVehicles(),
       ]);
@@ -120,7 +128,7 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, search]);
+  }, [statusFilter, search, showArchived]);
 
   useEffect(() => {
     void loadOrders();
@@ -320,6 +328,25 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
     }
   }
 
+  async function handleConfirmUnarchive() {
+    if (!unarchiveTarget) {
+      return;
+    }
+    setUnarchiving(true);
+    setUnarchiveError(null);
+    try {
+      await unarchiveServiceOrder(unarchiveTarget.id);
+      setUnarchiveTarget(null);
+      await loadOrders();
+    } catch (err) {
+      setUnarchiveError(
+        err instanceof AppError ? err.message : "Não foi possível desarquivar a Ordem de Serviço.",
+      );
+    } finally {
+      setUnarchiving(false);
+    }
+  }
+
   // Live totals preview for create and edit modals
   const createTotalsPreview = computeDraftTotals(createDraft, createForm.discount);
   const editTotalsPreview = computeDraftTotals(editDraft, editForm.discount);
@@ -367,6 +394,16 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
             </option>
           ))}
         </select>
+
+        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 select-none hover:bg-slate-50">
+          <input
+            type="checkbox"
+            checked={showArchived}
+            onChange={(e) => setShowArchived(e.target.checked)}
+            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+          />
+          <span>Mostrar arquivados</span>
+        </label>
       </div>
 
       {pageError ? (
@@ -406,59 +443,93 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {orders.map((order) => (
-                  <tr key={order.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-semibold text-slate-900">#{order.id}</td>
-                    <td className="px-4 py-3 font-medium text-slate-800">{order.clientName}</td>
-                    <td className="px-4 py-3 text-slate-600">
-                      {order.vehicleBrand} {order.vehicleModel}{" "}
-                      <span className="font-mono text-xs text-slate-500">
-                        ({formatPlate(order.vehiclePlate)})
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <ServiceOrderStatusBadge status={order.status} />
-                    </td>
-                    <td className="px-4 py-3 text-right font-semibold tabular-nums text-slate-900">
-                      {formatCurrencyCents(order.totalCents)}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-500">
-                      {formatDateTime(order.updatedAt)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          icon={<Printer className="h-3.5 w-3.5" />}
-                          onClick={() => void handleOpenPrint(order.id)}
-                        >
-                          Imprimir / PDF
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          icon={<Pencil className="h-3.5 w-3.5" />}
-                          onClick={() => void openEditModal(order.id)}
-                        >
-                          Editar
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          icon={<Archive className="h-3.5 w-3.5 text-red-600" />}
-                          onClick={() => {
-                            setArchiveError(null);
-                            setArchiveTarget(order);
-                          }}
-                          className="text-red-600 hover:bg-red-50"
-                        >
-                          Arquivar
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {orders.map((order) => {
+                  const isArchived = order.archivedAt !== null;
+                  return (
+                    <tr
+                      key={order.id}
+                      className={
+                        isArchived
+                          ? "bg-slate-50/80 text-slate-500 hover:bg-slate-100/70"
+                          : "hover:bg-slate-50/70"
+                      }
+                    >
+                      <td className="px-4 py-3 font-semibold text-slate-900">
+                        <span className={isArchived ? "text-slate-500" : undefined}>
+                          #{order.id}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-800">{order.clientName}</td>
+                      <td className="px-4 py-3 text-slate-600">
+                        {order.vehicleBrand} {order.vehicleModel}{" "}
+                        <span className="font-mono text-xs text-slate-500">
+                          ({formatPlate(order.vehiclePlate)})
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <ServiceOrderStatusBadge status={order.status} />
+                          {isArchived ? <Badge variant="neutral">Arquivado</Badge> : null}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right font-semibold tabular-nums text-slate-900">
+                        {formatCurrencyCents(order.totalCents)}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-500">
+                        {formatDateTime(order.updatedAt)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center justify-end gap-1">
+                          {isArchived ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              icon={<ArchiveRestore className="h-3.5 w-3.5 text-emerald-700" />}
+                              onClick={() => {
+                                setUnarchiveError(null);
+                                setUnarchiveTarget(order);
+                              }}
+                              className="text-emerald-700 hover:bg-emerald-50"
+                            >
+                              Desarquivar
+                            </Button>
+                          ) : (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                icon={<Printer className="h-3.5 w-3.5" />}
+                                onClick={() => void handleOpenPrint(order.id)}
+                              >
+                                Imprimir / PDF
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                icon={<Pencil className="h-3.5 w-3.5" />}
+                                onClick={() => void openEditModal(order.id)}
+                              >
+                                Editar
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                icon={<Archive className="h-3.5 w-3.5 text-red-600" />}
+                                onClick={() => {
+                                  setArchiveError(null);
+                                  setArchiveTarget(order);
+                                }}
+                                className="text-red-600 hover:bg-red-50"
+                              >
+                                Arquivar
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -780,6 +851,43 @@ export function ServiceOrdersPage({ onPrintOrder }: ServiceOrdersPageProps) {
               role="alert"
             >
               {archiveError}
+            </div>
+          ) : null}
+        </div>
+      </Modal>
+
+      {/* Unarchive confirmation */}
+      <Modal
+        open={unarchiveTarget !== null}
+        onClose={() => setUnarchiveTarget(null)}
+        title="Desarquivar Ordem de Serviço"
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setUnarchiveTarget(null)}
+              disabled={unarchiving}
+            >
+              Cancelar
+            </Button>
+            <Button onClick={handleConfirmUnarchive} loading={unarchiving}>
+              Desarquivar OS
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm text-slate-700">
+          <p>
+            Deseja desarquivar a <strong>OS #{unarchiveTarget?.id}</strong> (
+            {unarchiveTarget?.clientName})? Ela voltará a aparecer nas listagens ativas e no painel.
+          </p>
+          {unarchiveError ? (
+            <div
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+              role="alert"
+            >
+              {unarchiveError}
             </div>
           ) : null}
         </div>

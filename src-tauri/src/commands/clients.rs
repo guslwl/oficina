@@ -20,37 +20,52 @@ pub(crate) fn row_to_client(row: &Row<'_>) -> rusqlite::Result<Client> {
     })
 }
 
-pub fn list_clients_db(conn: &Connection, search: Option<String>) -> AppResult<Vec<Client>> {
+pub fn list_clients_filtered_db(
+    conn: &Connection,
+    search: Option<String>,
+    include_archived: bool,
+) -> AppResult<Vec<Client>> {
     let trimmed_search = search
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let archive_filter = if include_archived {
+        ""
+    } else {
+        "archived_at IS NULL AND "
+    };
+
     let mut clients = Vec::new();
     if let Some(term) = trimmed_search {
         let pattern = like_pattern(&term);
-        let mut stmt = conn.prepare(
+        let sql = format!(
             "SELECT id, name, phone, document, email, notes, created_at, updated_at, archived_at
              FROM clients
-             WHERE archived_at IS NULL
-               AND (
+             WHERE {archive_filter}(
                    name LIKE ?1 ESCAPE '\\'
                    OR phone LIKE ?1 ESCAPE '\\'
                    OR COALESCE(document, '') LIKE ?1 ESCAPE '\\'
                    OR COALESCE(email, '') LIKE ?1 ESCAPE '\\'
                )
-             ORDER BY name COLLATE NOCASE ASC, id ASC",
-        )?;
+             ORDER BY (archived_at IS NOT NULL) ASC, name COLLATE NOCASE ASC, id ASC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map([pattern], row_to_client)?;
         for row in rows {
             clients.push(row?);
         }
     } else {
-        let mut stmt = conn.prepare(
+        let where_clause = if include_archived {
+            ""
+        } else {
+            "WHERE archived_at IS NULL "
+        };
+        let sql = format!(
             "SELECT id, name, phone, document, email, notes, created_at, updated_at, archived_at
              FROM clients
-             WHERE archived_at IS NULL
-             ORDER BY name COLLATE NOCASE ASC, id ASC",
-        )?;
+             {where_clause}ORDER BY (archived_at IS NOT NULL) ASC, name COLLATE NOCASE ASC, id ASC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map([], row_to_client)?;
         for row in rows {
             clients.push(row?);
@@ -58,6 +73,10 @@ pub fn list_clients_db(conn: &Connection, search: Option<String>) -> AppResult<V
     }
 
     Ok(clients)
+}
+
+pub fn list_clients_db(conn: &Connection, search: Option<String>) -> AppResult<Vec<Client>> {
+    list_clients_filtered_db(conn, search, false)
 }
 
 pub fn get_client_db(conn: &Connection, id: i64) -> AppResult<Client> {
@@ -153,10 +172,29 @@ pub fn archive_client_db(conn: &Connection, id: i64) -> AppResult<()> {
     Ok(())
 }
 
+pub fn unarchive_client_db(conn: &Connection, id: i64) -> AppResult<Client> {
+    let affected = conn.execute(
+        "UPDATE clients
+         SET archived_at = NULL,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1 AND archived_at IS NOT NULL",
+        [id],
+    )?;
+    if affected == 0 {
+        return Err(AppError::not_found("Cliente arquivado não encontrado."));
+    }
+
+    get_client_db(conn, id)
+}
+
 #[tauri::command]
-pub fn list_clients(state: State<'_, DbState>, search: Option<String>) -> AppResult<Vec<Client>> {
+pub fn list_clients(
+    state: State<'_, DbState>,
+    search: Option<String>,
+    include_archived: Option<bool>,
+) -> AppResult<Vec<Client>> {
     let conn = state.conn()?;
-    list_clients_db(&conn, search)
+    list_clients_filtered_db(&conn, search, include_archived.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -181,6 +219,12 @@ pub fn update_client(state: State<'_, DbState>, id: i64, input: ClientInput) -> 
 pub fn archive_client(state: State<'_, DbState>, id: i64) -> AppResult<()> {
     let conn = state.conn()?;
     archive_client_db(&conn, id)
+}
+
+#[tauri::command]
+pub fn unarchive_client(state: State<'_, DbState>, id: i64) -> AppResult<Client> {
+    let conn = state.conn()?;
+    unarchive_client_db(&conn, id)
 }
 
 #[cfg(test)]
@@ -297,6 +341,70 @@ mod tests {
         archive_vehicle_db(&conn, vehicle.id)?;
         archive_client_db(&conn, client.id)?;
         assert!(get_client_db(&conn, client.id).is_err());
+
+        Ok(())
+    }
+
+    #[test]
+    fn list_clients_filtered_and_unarchive_flow() -> AppResult<()> {
+        let conn = open_in_memory_db()?;
+
+        let c1 = create_client_db(
+            &conn,
+            ClientInput {
+                name: "Ativo Silva".to_string(),
+                phone: None,
+                document: None,
+                email: None,
+                notes: None,
+            },
+        )?;
+        let c2 = create_client_db(
+            &conn,
+            ClientInput {
+                name: "Arquivado Souza".to_string(),
+                phone: None,
+                document: None,
+                email: None,
+                notes: None,
+            },
+        )?;
+        archive_client_db(&conn, c2.id)?;
+
+        // Default list excludes archived
+        let active_only = list_clients_filtered_db(&conn, None, false)?;
+        assert_eq!(active_only.len(), 1);
+        assert_eq!(active_only[0].id, c1.id);
+
+        // include_archived = true returns both, active first then archived
+        let all_clients = list_clients_filtered_db(&conn, None, true)?;
+        assert_eq!(all_clients.len(), 2);
+        assert_eq!(all_clients[0].id, c1.id);
+        assert!(all_clients[0].archived_at.is_none());
+        assert_eq!(all_clients[1].id, c2.id);
+        assert!(all_clients[1].archived_at.is_some());
+
+        // Search works across archived records when include_archived = true
+        let searched = list_clients_filtered_db(&conn, Some("Souza".to_string()), true)?;
+        assert_eq!(searched.len(), 1);
+        assert_eq!(searched[0].id, c2.id);
+
+        // Unarchive active or missing client returns NOT_FOUND
+        let Err(not_found_active) = unarchive_client_db(&conn, c1.id) else {
+            panic!("expected NOT_FOUND when unarchiving active client");
+        };
+        assert_eq!(not_found_active.payload().code, "NOT_FOUND");
+
+        let Err(not_found_missing) = unarchive_client_db(&conn, 999_999) else {
+            panic!("expected NOT_FOUND when unarchiving missing client");
+        };
+        assert_eq!(not_found_missing.payload().code, "NOT_FOUND");
+
+        // Unarchive archived client restores it
+        let restored = unarchive_client_db(&conn, c2.id)?;
+        assert_eq!(restored.id, c2.id);
+        assert!(restored.archived_at.is_none());
+        assert_eq!(list_clients_db(&conn, None)?.len(), 2);
 
         Ok(())
     }

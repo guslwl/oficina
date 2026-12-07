@@ -12,6 +12,7 @@ import { invokeCommand } from "./client";
 export interface ListServiceOrdersParams {
   status?: ServiceOrderStatus | null;
   search?: string;
+  includeArchived?: boolean;
 }
 
 export function listServiceOrders(
@@ -20,6 +21,7 @@ export function listServiceOrders(
   return invokeCommand<ServiceOrderListItem[]>("list_service_orders", {
     status: params?.status ?? null,
     search: params?.search?.trim() ? params.search.trim() : null,
+    ...(params?.includeArchived ? { includeArchived: true } : {}),
   });
 }
 
@@ -47,6 +49,10 @@ export function updateServiceOrderStatus(
 
 export function archiveServiceOrder(id: number): Promise<void> {
   return invokeCommand<void>("archive_service_order", { id });
+}
+
+export function unarchiveServiceOrder(id: number): Promise<ServiceOrder> {
+  return invokeCommand<ServiceOrder>("unarchive_service_order", { id });
 }
 
 export function addServiceOrderItem(

@@ -2,11 +2,16 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { describe, expect, it } from "vitest";
 import { AppError } from "../types/error";
 import { parseAppError } from "./client";
-import { archiveClient, listClients } from "./clients";
+import { archiveClient, listClients, unarchiveClient } from "./clients";
 import { getDashboardSummary } from "./dashboard";
-import { addServiceOrderItem, updateServiceOrderStatus } from "./serviceOrders";
+import {
+  addServiceOrderItem,
+  listServiceOrders,
+  unarchiveServiceOrder,
+  updateServiceOrderStatus,
+} from "./serviceOrders";
 import { getWorkshopSettings, updateWorkshopSettings } from "./settings";
-import { createVehicle, listVehicles } from "./vehicles";
+import { createVehicle, listVehicles, unarchiveVehicle } from "./vehicles";
 
 describe("API client and Tauri IPC wrappers", () => {
   it("parses structured ErrorPayload objects and JSON strings into AppError", () => {
@@ -163,5 +168,83 @@ describe("API client and Tauri IPC wrappers", () => {
       cmd: "update_service_order_status",
       args: { id: 5, status: "completed" },
     });
+  });
+
+  it("supports includeArchived and unarchive commands across clients, vehicles, and service orders", async () => {
+    const captured: Array<{ cmd: string; args: unknown }> = [];
+
+    mockIPC((cmd, args) => {
+      captured.push({ cmd, args });
+      if (cmd === "list_clients" || cmd === "list_vehicles" || cmd === "list_service_orders") {
+        return [];
+      }
+      if (cmd === "unarchive_client") {
+        return {
+          id: 1,
+          name: "Restaurado",
+          phone: "",
+          document: null,
+          email: null,
+          notes: null,
+          createdAt: "2026-12-07T00:00:00Z",
+          updatedAt: "2026-12-07T01:00:00Z",
+          archivedAt: null,
+        };
+      }
+      if (cmd === "unarchive_vehicle") {
+        throw {
+          code: "CONFLICT",
+          message:
+            "Não é possível desarquivar o veículo enquanto o cliente vinculado estiver arquivado. Desarquive o cliente primeiro.",
+        };
+      }
+      if (cmd === "unarchive_service_order") {
+        return {
+          id: 9,
+          vehicleId: 2,
+          status: "open",
+          description: "OS restaurada",
+          diagnosis: null,
+          discountCents: 0,
+          footerNotes: null,
+          openedAt: "2026-12-07T00:00:00Z",
+          dueAt: null,
+          completedAt: null,
+          updatedAt: "2026-12-07T01:00:00Z",
+          archivedAt: null,
+        };
+      }
+      return null;
+    });
+
+    await listClients("João", true);
+    await listVehicles({ clientId: 2, search: "ABC", includeArchived: true });
+    await listServiceOrders({ status: "open", includeArchived: true });
+    const restoredClient = await unarchiveClient(1);
+    expect(restoredClient.archivedAt).toBeNull();
+
+    await expect(unarchiveVehicle(2)).rejects.toMatchObject({
+      name: "AppError",
+      code: "CONFLICT",
+    });
+
+    const restoredOrder = await unarchiveServiceOrder(9);
+    expect(restoredOrder.id).toBe(9);
+
+    expect(captured).toContainEqual({
+      cmd: "list_clients",
+      args: { search: "João", includeArchived: true },
+    });
+    expect(captured).toContainEqual({
+      cmd: "list_vehicles",
+      args: { clientId: 2, search: "ABC", includeArchived: true },
+    });
+    expect(captured).toContainEqual({
+      cmd: "list_service_orders",
+      args: { status: "open", search: null, includeArchived: true },
+    });
+    expect(captured).toContainEqual({ cmd: "unarchive_client", args: { id: 1 } });
+    expect(captured).toContainEqual({ cmd: "unarchive_vehicle", args: { id: 2 } });
+    expect(captured).toContainEqual({ cmd: "unarchive_service_order", args: { id: 9 } });
   });
 });

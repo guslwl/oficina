@@ -257,6 +257,7 @@ pub struct ServiceOrderListItem {
     pub due_at: Option<String>,
     pub completed_at: Option<String>,
     pub updated_at: String,
+    pub archived_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
