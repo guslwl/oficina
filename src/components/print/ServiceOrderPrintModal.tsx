@@ -1,0 +1,229 @@
+import { AlertCircle, AlertTriangle, Printer } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { ServiceOrderDetail } from "../../types/serviceOrder";
+import type { WorkshopSettings } from "../../types/settings";
+import { formatPlate } from "../../utils/format";
+import { Button } from "../ui/Button";
+import { Modal } from "../ui/Modal";
+import { ServiceOrderPrintView } from "./ServiceOrderPrintView";
+
+export interface ServiceOrderPrintModalProps {
+  detail: ServiceOrderDetail | null;
+  workshop: WorkshopSettings;
+  onClose: () => void;
+  onOpenSettings?: () => void;
+}
+
+type PrintState = "idle" | "printing" | "printed";
+
+function buildPrintDocumentTitle(detail: ServiceOrderDetail): string {
+  return `OS-${detail.order.id}-${formatPlate(detail.vehicle.plate)}`;
+}
+
+function getMissingWorkshopFields(workshop: WorkshopSettings): string[] {
+  const missing: string[] = [];
+  if (!workshop.legalName.trim()) {
+    missing.push("Razão Social");
+  }
+  if (!workshop.cnpj.trim()) {
+    missing.push("CNPJ");
+  }
+  if (!workshop.phone.trim()) {
+    missing.push("Telefone");
+  }
+  if (!workshop.address.trim()) {
+    missing.push("Endereço");
+  }
+  return missing;
+}
+
+export function ServiceOrderPrintModal({
+  detail,
+  workshop,
+  onClose,
+  onOpenSettings,
+}: ServiceOrderPrintModalProps) {
+  const [printState, setPrintState] = useState<PrintState>("idle");
+  const [printError, setPrintError] = useState<string | null>(null);
+  const previousTitleRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setPrintState("idle");
+    setPrintError(null);
+    if (!detail) {
+      return;
+    }
+
+    const printTitle = buildPrintDocumentTitle(detail);
+    if (previousTitleRef.current === null) {
+      previousTitleRef.current = document.title;
+    }
+    document.title = printTitle;
+
+    const handleBeforePrint = () => {
+      setPrintError(null);
+      setPrintState("printing");
+      if (previousTitleRef.current === null) {
+        previousTitleRef.current = document.title;
+      }
+      document.title = printTitle;
+    };
+
+    const handleAfterPrint = () => {
+      setPrintState("printed");
+      if (previousTitleRef.current !== null) {
+        document.title = previousTitleRef.current;
+      }
+    };
+
+    window.addEventListener("beforeprint", handleBeforePrint);
+    window.addEventListener("afterprint", handleAfterPrint);
+
+    return () => {
+      window.removeEventListener("beforeprint", handleBeforePrint);
+      window.removeEventListener("afterprint", handleAfterPrint);
+      if (previousTitleRef.current !== null) {
+        document.title = previousTitleRef.current;
+        previousTitleRef.current = null;
+      }
+    };
+  }, [detail]);
+
+  function handlePrint() {
+    if (!detail) {
+      return;
+    }
+
+    setPrintError(null);
+    setPrintState("printing");
+    if (previousTitleRef.current === null) {
+      previousTitleRef.current = document.title;
+    }
+    document.title = buildPrintDocumentTitle(detail);
+
+    let beforePrintFired = false;
+    let afterPrintFired = false;
+    let printFailed = false;
+
+    const trackBefore = () => {
+      beforePrintFired = true;
+    };
+    const trackAfter = () => {
+      afterPrintFired = true;
+    };
+
+    window.addEventListener("beforeprint", trackBefore);
+    window.addEventListener("afterprint", trackAfter);
+
+    try {
+      if (typeof window.print !== "function") {
+        throw new Error("window.print indisponível");
+      }
+      window.print();
+    } catch {
+      printFailed = true;
+      setPrintState("idle");
+      setPrintError(
+        "Não foi possível abrir o diálogo de impressão neste ambiente. Verifique se há uma impressora ou driver PDF configurado e tente novamente.",
+      );
+    } finally {
+      window.removeEventListener("beforeprint", trackBefore);
+      window.removeEventListener("afterprint", trackAfter);
+      if (!printFailed && !beforePrintFired && !afterPrintFired) {
+        setPrintState("idle");
+      }
+    }
+  }
+
+  const missingFields = detail ? getMissingWorkshopFields(workshop) : [];
+  const missingLegalName = !workshop.legalName.trim();
+
+  return (
+    <Modal
+      open={detail !== null}
+      onClose={onClose}
+      title={
+        detail ? `Visualização de Impressão — OS #${detail.order.id}` : "Visualização de Impressão"
+      }
+      description="Confira os dados da Ordem de Serviço antes de imprimir ou salvar como PDF."
+      size="xl"
+      className="no-print print:hidden"
+      footer={
+        <>
+          {printState !== "idle" ? (
+            <span
+              role="status"
+              aria-live="polite"
+              className="no-print mr-auto text-xs text-slate-600"
+            >
+              {printState === "printing"
+                ? "Preparando diálogo de impressão..."
+                : "Diálogo de impressão concluído."}
+            </span>
+          ) : null}
+          <Button variant="secondary" onClick={onClose}>
+            Fechar
+          </Button>
+          <Button
+            variant="primary"
+            loading={printState === "printing"}
+            icon={<Printer className="h-4 w-4" />}
+            onClick={handlePrint}
+          >
+            Imprimir / Salvar PDF
+          </Button>
+        </>
+      }
+    >
+      {detail && missingFields.length > 0 ? (
+        <div
+          role="alert"
+          className="no-print mb-4 flex flex-col gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+            <div>
+              <p className="font-semibold">
+                {missingLegalName
+                  ? "Dados da oficina não configurados para o cabeçalho."
+                  : "Dados da oficina incompletos para o cabeçalho."}
+              </p>
+              <p className="mt-0.5 text-xs text-amber-900">
+                Campos ausentes: {missingFields.join(", ")}. O documento impresso omitirá os dados
+                não preenchidos.
+              </p>
+            </div>
+          </div>
+          {onOpenSettings ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onOpenSettings}
+              className="shrink-0 border-amber-300 bg-white text-amber-950 hover:bg-amber-100"
+            >
+              Configurar dados da oficina
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {printError ? (
+        <div
+          role="alert"
+          className="no-print mb-4 flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+          <p>{printError}</p>
+        </div>
+      ) : null}
+
+      {detail ? (
+        <div className="rounded-lg bg-slate-200/80 p-3 sm:p-6">
+          <div className="mx-auto w-[210mm] max-w-full shadow-md">
+            <ServiceOrderPrintView detail={detail} workshop={workshop} headingLevel="h2" />
+          </div>
+        </div>
+      ) : null}
+    </Modal>
+  );
+}

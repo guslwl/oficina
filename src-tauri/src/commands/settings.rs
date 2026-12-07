@@ -1,0 +1,133 @@
+use rusqlite::Connection;
+use tauri::State;
+
+use crate::DbState;
+use crate::error::AppResult;
+use crate::models::settings::{UpdateWorkshopSettingsInput, WorkshopSettings};
+
+pub fn get_workshop_settings_db(conn: &Connection) -> AppResult<WorkshopSettings> {
+    let settings = conn.query_row(
+        "SELECT id, legal_name, trade_name, cnpj, address, phone, email, updated_at
+         FROM workshop_settings
+         WHERE id = 1",
+        [],
+        |row| {
+            Ok(WorkshopSettings {
+                id: row.get(0)?,
+                legal_name: row.get(1)?,
+                trade_name: row.get(2)?,
+                cnpj: row.get(3)?,
+                address: row.get(4)?,
+                phone: row.get(5)?,
+                email: row.get(6)?,
+                updated_at: row.get(7)?,
+            })
+        },
+    )?;
+
+    Ok(settings)
+}
+
+pub fn update_workshop_settings_db(
+    conn: &Connection,
+    input: UpdateWorkshopSettingsInput,
+) -> AppResult<WorkshopSettings> {
+    let normalized = input.validate_and_normalize()?;
+
+    conn.execute(
+        "UPDATE workshop_settings
+         SET legal_name = ?1,
+             trade_name = ?2,
+             cnpj = ?3,
+             address = ?4,
+             phone = ?5,
+             email = ?6,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = 1",
+        rusqlite::params![
+            normalized.legal_name,
+            normalized.trade_name,
+            normalized.cnpj,
+            normalized.address,
+            normalized.phone,
+            normalized.email,
+        ],
+    )?;
+
+    get_workshop_settings_db(conn)
+}
+
+#[tauri::command]
+pub fn get_workshop_settings(state: State<'_, DbState>) -> AppResult<WorkshopSettings> {
+    let conn = state.conn()?;
+    get_workshop_settings_db(&conn)
+}
+
+#[tauri::command]
+pub fn update_workshop_settings(
+    state: State<'_, DbState>,
+    input: UpdateWorkshopSettingsInput,
+) -> AppResult<WorkshopSettings> {
+    let conn = state.conn()?;
+    update_workshop_settings_db(&conn, input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::open_in_memory_db;
+
+    #[test]
+    fn reads_and_updates_workshop_settings() -> AppResult<()> {
+        let conn = open_in_memory_db()?;
+
+        let initial = get_workshop_settings_db(&conn)?;
+        assert_eq!(initial.id, 1);
+        assert_eq!(initial.legal_name, "");
+        assert_eq!(initial.trade_name, None);
+
+        let updated = update_workshop_settings_db(
+            &conn,
+            UpdateWorkshopSettingsInput {
+                legal_name: "  Auto Mecânica Silva Ltda  ".to_string(),
+                trade_name: Some("   ".to_string()),
+                cnpj: " 12.345.678/0001-90 ".to_string(),
+                address: " Rua das Flores, 100 ".to_string(),
+                phone: " (11) 99999-0000 ".to_string(),
+                email: Some(" contato@silva.com.br ".to_string()),
+            },
+        )?;
+
+        assert_eq!(updated.legal_name, "Auto Mecânica Silva Ltda");
+        assert_eq!(updated.trade_name, None);
+        assert_eq!(updated.cnpj, "12.345.678/0001-90");
+        assert_eq!(updated.address, "Rua das Flores, 100");
+        assert_eq!(updated.phone, "(11) 99999-0000");
+        assert_eq!(updated.email.as_deref(), Some("contato@silva.com.br"));
+
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_empty_legal_name() -> AppResult<()> {
+        let conn = open_in_memory_db()?;
+        let res = update_workshop_settings_db(
+            &conn,
+            UpdateWorkshopSettingsInput {
+                legal_name: "   ".to_string(),
+                trade_name: None,
+                cnpj: "00.000.000/0001-00".to_string(),
+                address: "Rua A".to_string(),
+                phone: "11999999999".to_string(),
+                email: None,
+            },
+        );
+        assert!(res.is_err());
+        if let Err(err) = res {
+            let payload = err.payload();
+            assert_eq!(payload.code, "VALIDATION_ERROR");
+            assert_eq!(payload.field.as_deref(), Some("legalName"));
+        }
+        Ok(())
+    }
+}
