@@ -1,0 +1,965 @@
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::str::FromStr;
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use tauri::State;
+
+use crate::DbState;
+use crate::commands::clients::row_to_client;
+use crate::commands::like_pattern;
+use crate::commands::vehicles::row_to_vehicle;
+use crate::error::{AppError, AppResult};
+use crate::models::service_order::{
+    CreateServiceOrderInput, ServiceOrder, ServiceOrderDetail, ServiceOrderItem,
+    ServiceOrderItemInput, ServiceOrderItemKind, ServiceOrderListItem, ServiceOrderStatus,
+    UpdateServiceOrderInput, compute_service_order_totals,
+};
+
+fn parse_status(raw: &str) -> rusqlite::Result<ServiceOrderStatus> {
+    ServiceOrderStatus::from_str(raw).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(err))
+    })
+}
+
+fn parse_item_kind(raw: &str) -> rusqlite::Result<ServiceOrderItemKind> {
+    ServiceOrderItemKind::from_str(raw).map_err(|err| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(err))
+    })
+}
+
+fn row_to_service_order(row: &Row<'_>) -> rusqlite::Result<ServiceOrder> {
+    let status_str: String = row.get(2)?;
+    Ok(ServiceOrder {
+        id: row.get(0)?,
+        vehicle_id: row.get(1)?,
+        status: parse_status(&status_str)?,
+        description: row.get(3)?,
+        diagnosis: row.get(4)?,
+        discount_cents: row.get(5)?,
+        footer_notes: row.get(6)?,
+        opened_at: row.get(7)?,
+        due_at: row.get(8)?,
+        completed_at: row.get(9)?,
+        updated_at: row.get(10)?,
+        archived_at: row.get(11)?,
+    })
+}
+
+fn row_to_service_order_item(row: &Row<'_>) -> rusqlite::Result<ServiceOrderItem> {
+    let kind_str: String = row.get(2)?;
+    Ok(ServiceOrderItem {
+        id: row.get(0)?,
+        service_order_id: row.get(1)?,
+        kind: parse_item_kind(&kind_str)?,
+        description: row.get(3)?,
+        quantity: row.get(4)?,
+        unit_price_cents: row.get(5)?,
+        discount_cents: row.get(6)?,
+    })
+}
+
+fn verify_active_vehicle_and_client(conn: &Connection, vehicle_id: i64) -> AppResult<()> {
+    let valid: bool = conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1
+            FROM vehicles v
+            JOIN clients c ON c.id = v.client_id
+            WHERE v.id = ?1 AND v.archived_at IS NULL AND c.archived_at IS NULL
+        )",
+        [vehicle_id],
+        |row| row.get(0),
+    )?;
+    if !valid {
+        return Err(AppError::validation(
+            "vehicleId",
+            "Veículo ativo não encontrado para a ordem de serviço.",
+        ));
+    }
+    Ok(())
+}
+
+fn fetch_items_for_order(conn: &Connection, order_id: i64) -> AppResult<Vec<ServiceOrderItem>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, service_order_id, kind, description, quantity, unit_price_cents, discount_cents
+         FROM service_order_items
+         WHERE service_order_id = ?1
+         ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map([order_id], row_to_service_order_item)?;
+    let mut items = Vec::new();
+    for row in rows {
+        items.push(row?);
+    }
+    Ok(items)
+}
+
+struct RawListRow {
+    id: i64,
+    vehicle_id: i64,
+    vehicle_plate: String,
+    vehicle_brand: String,
+    vehicle_model: String,
+    client_id: i64,
+    client_name: String,
+    status: ServiceOrderStatus,
+    description: String,
+    discount_cents: i64,
+    opened_at: String,
+    due_at: Option<String>,
+    completed_at: Option<String>,
+    updated_at: String,
+}
+
+fn load_items_by_order(
+    conn: &Connection,
+    order_ids: &[i64],
+) -> AppResult<HashMap<i64, Vec<ServiceOrderItem>>> {
+    let placeholders = (1..=order_ids.len())
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let items_sql = format!(
+        "SELECT id, service_order_id, kind, description, quantity, unit_price_cents, discount_cents
+         FROM service_order_items
+         WHERE service_order_id IN ({placeholders})
+         ORDER BY id ASC"
+    );
+    let mut items_stmt = conn.prepare(&items_sql)?;
+    let item_rows = items_stmt.query_map(
+        rusqlite::params_from_iter(order_ids.iter()),
+        row_to_service_order_item,
+    )?;
+
+    let mut items_by_order: HashMap<i64, Vec<ServiceOrderItem>> = HashMap::new();
+    for item_res in item_rows {
+        let item = item_res?;
+        items_by_order
+            .entry(item.service_order_id)
+            .or_default()
+            .push(item);
+    }
+    Ok(items_by_order)
+}
+
+pub(crate) fn fetch_list_items_with_query(
+    conn: &Connection,
+    status: Option<ServiceOrderStatus>,
+    search: Option<String>,
+    limit: Option<i64>,
+) -> AppResult<Vec<ServiceOrderListItem>> {
+    let trimmed_search = search
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let mut sql = String::from(
+        "SELECT so.id, so.vehicle_id, v.plate, v.brand, v.model,
+                c.id, c.name, so.status, so.description, so.discount_cents,
+                so.opened_at, so.due_at, so.completed_at, so.updated_at
+         FROM service_orders so
+         JOIN vehicles v ON v.id = so.vehicle_id
+         JOIN clients c ON c.id = v.client_id
+         WHERE so.archived_at IS NULL AND v.archived_at IS NULL AND c.archived_at IS NULL",
+    );
+
+    let mut bound: Vec<rusqlite::types::Value> = Vec::new();
+    if let Some(st) = status {
+        bound.push(st.as_str().to_string().into());
+        let _ = write!(sql, " AND so.status = ?{}", bound.len());
+    }
+    if let Some(term) = trimmed_search {
+        bound.push(like_pattern(&term).into());
+        let idx = bound.len();
+        let _ = write!(
+            sql,
+            " AND (
+                v.plate LIKE ?{idx} ESCAPE '\\'
+                OR v.brand LIKE ?{idx} ESCAPE '\\'
+                OR v.model LIKE ?{idx} ESCAPE '\\'
+                OR c.name LIKE ?{idx} ESCAPE '\\'
+                OR so.description LIKE ?{idx} ESCAPE '\\'
+                OR CAST(so.id AS TEXT) LIKE ?{idx} ESCAPE '\\'
+            )"
+        );
+    }
+
+    sql.push_str(" ORDER BY so.updated_at DESC, so.id DESC");
+    if let Some(lim) = limit {
+        bound.push(lim.into());
+        let _ = write!(sql, " LIMIT ?{}", bound.len());
+    }
+
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(bound.iter()), |row| {
+        let status_str: String = row.get(7)?;
+        Ok(RawListRow {
+            id: row.get(0)?,
+            vehicle_id: row.get(1)?,
+            vehicle_plate: row.get(2)?,
+            vehicle_brand: row.get(3)?,
+            vehicle_model: row.get(4)?,
+            client_id: row.get(5)?,
+            client_name: row.get(6)?,
+            status: parse_status(&status_str)?,
+            description: row.get(8)?,
+            discount_cents: row.get(9)?,
+            opened_at: row.get(10)?,
+            due_at: row.get(11)?,
+            completed_at: row.get(12)?,
+            updated_at: row.get(13)?,
+        })
+    })?;
+
+    let mut raw_orders = Vec::new();
+    for row in rows {
+        raw_orders.push(row?);
+    }
+
+    if raw_orders.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let order_ids: Vec<i64> = raw_orders.iter().map(|o| o.id).collect();
+    let items_by_order = load_items_by_order(conn, &order_ids)?;
+
+    let mut result = Vec::with_capacity(raw_orders.len());
+    for raw in raw_orders {
+        let items = items_by_order.get(&raw.id).map_or(&[][..], Vec::as_slice);
+        let totals = compute_service_order_totals(items, raw.discount_cents)?;
+        result.push(ServiceOrderListItem {
+            id: raw.id,
+            vehicle_id: raw.vehicle_id,
+            vehicle_plate: raw.vehicle_plate,
+            vehicle_brand: raw.vehicle_brand,
+            vehicle_model: raw.vehicle_model,
+            client_id: raw.client_id,
+            client_name: raw.client_name,
+            status: raw.status,
+            description: raw.description,
+            discount_cents: raw.discount_cents,
+            total_cents: totals.total_cents,
+            opened_at: raw.opened_at,
+            due_at: raw.due_at,
+            completed_at: raw.completed_at,
+            updated_at: raw.updated_at,
+        });
+    }
+
+    Ok(result)
+}
+
+pub fn list_service_orders_db(
+    conn: &Connection,
+    status: Option<ServiceOrderStatus>,
+    search: Option<String>,
+) -> AppResult<Vec<ServiceOrderListItem>> {
+    fetch_list_items_with_query(conn, status, search, None)
+}
+
+pub fn get_service_order_detail_db(conn: &Connection, id: i64) -> AppResult<ServiceOrderDetail> {
+    let row_opt = conn
+        .query_row(
+            "SELECT so.id, so.vehicle_id, so.status, so.description, so.diagnosis,
+                    so.discount_cents, so.footer_notes, so.opened_at, so.due_at,
+                    so.completed_at, so.updated_at, so.archived_at,
+                    v.id, v.client_id, v.plate, v.brand, v.model, v.year, v.color,
+                    v.mileage, v.notes, v.created_at, v.updated_at, v.archived_at,
+                    c.id, c.name, c.phone, c.document, c.email, c.notes,
+                    c.created_at, c.updated_at, c.archived_at
+             FROM service_orders so
+             JOIN vehicles v ON v.id = so.vehicle_id
+             JOIN clients c ON c.id = v.client_id
+             WHERE so.id = ?1
+               AND so.archived_at IS NULL
+               AND v.archived_at IS NULL
+               AND c.archived_at IS NULL",
+            [id],
+            |row| {
+                let status_str: String = row.get(2)?;
+                let order = ServiceOrder {
+                    id: row.get(0)?,
+                    vehicle_id: row.get(1)?,
+                    status: parse_status(&status_str)?,
+                    description: row.get(3)?,
+                    diagnosis: row.get(4)?,
+                    discount_cents: row.get(5)?,
+                    footer_notes: row.get(6)?,
+                    opened_at: row.get(7)?,
+                    due_at: row.get(8)?,
+                    completed_at: row.get(9)?,
+                    updated_at: row.get(10)?,
+                    archived_at: row.get(11)?,
+                };
+                let vehicle = crate::models::vehicle::Vehicle {
+                    id: row.get(12)?,
+                    client_id: row.get(13)?,
+                    plate: row.get(14)?,
+                    brand: row.get(15)?,
+                    model: row.get(16)?,
+                    year: row.get(17)?,
+                    color: row.get(18)?,
+                    mileage: row.get(19)?,
+                    notes: row.get(20)?,
+                    created_at: row.get(21)?,
+                    updated_at: row.get(22)?,
+                    archived_at: row.get(23)?,
+                };
+                let client = crate::models::client::Client {
+                    id: row.get(24)?,
+                    name: row.get(25)?,
+                    phone: row.get(26)?,
+                    document: row.get(27)?,
+                    email: row.get(28)?,
+                    notes: row.get(29)?,
+                    created_at: row.get(30)?,
+                    updated_at: row.get(31)?,
+                    archived_at: row.get(32)?,
+                };
+                Ok((order, vehicle, client))
+            },
+        )
+        .optional()?;
+
+    let Some((order, vehicle, client)) = row_opt else {
+        // Keep helper references used cleanly across modules
+        let _ = (row_to_vehicle, row_to_client);
+        return Err(AppError::not_found("Ordem de serviço não encontrada."));
+    };
+
+    let items = fetch_items_for_order(conn, order.id)?;
+    let totals = compute_service_order_totals(&items, order.discount_cents)?;
+
+    Ok(ServiceOrderDetail {
+        order,
+        vehicle,
+        client,
+        items,
+        totals,
+    })
+}
+
+fn get_active_service_order_row(conn: &Connection, id: i64) -> AppResult<ServiceOrder> {
+    conn.query_row(
+        "SELECT so.id, so.vehicle_id, so.status, so.description, so.diagnosis,
+                so.discount_cents, so.footer_notes, so.opened_at, so.due_at,
+                so.completed_at, so.updated_at, so.archived_at
+         FROM service_orders so
+         JOIN vehicles v ON v.id = so.vehicle_id
+         JOIN clients c ON c.id = v.client_id
+         WHERE so.id = ?1
+           AND so.archived_at IS NULL
+           AND v.archived_at IS NULL
+           AND c.archived_at IS NULL",
+        [id],
+        row_to_service_order,
+    )
+    .optional()?
+    .ok_or_else(|| AppError::not_found("Ordem de serviço não encontrada."))
+}
+
+pub fn create_service_order_db(
+    conn: &mut Connection,
+    input: CreateServiceOrderInput,
+) -> AppResult<ServiceOrderDetail> {
+    let validated = input.validate_and_normalize()?;
+    let tx = conn.transaction()?;
+
+    verify_active_vehicle_and_client(&tx, validated.vehicle_id)?;
+
+    tx.execute(
+        "INSERT INTO service_orders (
+            vehicle_id, status, description, diagnosis, discount_cents, footer_notes, due_at
+         ) VALUES (?1, 'open', ?2, ?3, ?4, ?5, ?6)",
+        params![
+            validated.vehicle_id,
+            validated.description,
+            validated.diagnosis,
+            validated.discount_cents,
+            validated.footer_notes,
+            validated.due_at,
+        ],
+    )?;
+
+    let order_id = tx.last_insert_rowid();
+    for item in validated.items {
+        tx.execute(
+            "INSERT INTO service_order_items (
+                service_order_id, kind, description, quantity, unit_price_cents, discount_cents
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                order_id,
+                item.kind.as_str(),
+                item.description,
+                item.quantity,
+                item.unit_price_cents,
+                item.discount_cents,
+            ],
+        )?;
+    }
+
+    let detail = get_service_order_detail_db(&tx, order_id)?;
+    tx.commit()?;
+    Ok(detail)
+}
+
+pub fn update_service_order_db(
+    conn: &mut Connection,
+    id: i64,
+    input: UpdateServiceOrderInput,
+) -> AppResult<ServiceOrderDetail> {
+    let validated = input.validate_and_normalize()?;
+    let tx = conn.transaction()?;
+
+    let existing = get_active_service_order_row(&tx, id)?;
+    let target_vehicle_id = validated.vehicle_id.unwrap_or(existing.vehicle_id);
+    verify_active_vehicle_and_client(&tx, target_vehicle_id)?;
+
+    let affected = tx.execute(
+        "UPDATE service_orders
+         SET vehicle_id = ?1,
+             status = ?2,
+             description = ?3,
+             diagnosis = ?4,
+             discount_cents = ?5,
+             footer_notes = ?6,
+             due_at = ?7,
+             completed_at = CASE
+                 WHEN ?2 = 'completed' THEN COALESCE(completed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                 ELSE NULL
+             END,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?8 AND archived_at IS NULL",
+        params![
+            target_vehicle_id,
+            validated.status.as_str(),
+            validated.description,
+            validated.diagnosis,
+            validated.discount_cents,
+            validated.footer_notes,
+            validated.due_at,
+            id,
+        ],
+    )?;
+
+    if affected == 0 {
+        return Err(AppError::not_found("Ordem de serviço não encontrada."));
+    }
+
+    let detail = get_service_order_detail_db(&tx, id)?;
+    tx.commit()?;
+    Ok(detail)
+}
+
+pub fn update_service_order_status_db(
+    conn: &Connection,
+    id: i64,
+    status: ServiceOrderStatus,
+) -> AppResult<ServiceOrder> {
+    let _existing = get_active_service_order_row(conn, id)?;
+
+    let affected = conn.execute(
+        "UPDATE service_orders
+         SET status = ?1,
+             completed_at = CASE
+                 WHEN ?1 = 'completed' THEN COALESCE(completed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                 ELSE NULL
+             END,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?2 AND archived_at IS NULL",
+        params![status.as_str(), id],
+    )?;
+
+    if affected == 0 {
+        return Err(AppError::not_found("Ordem de serviço não encontrada."));
+    }
+
+    get_active_service_order_row(conn, id)
+}
+
+pub fn archive_service_order_db(conn: &Connection, id: i64) -> AppResult<()> {
+    let affected = conn.execute(
+        "UPDATE service_orders
+         SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1 AND archived_at IS NULL",
+        [id],
+    )?;
+
+    if affected == 0 {
+        return Err(AppError::not_found("Ordem de serviço não encontrada."));
+    }
+
+    Ok(())
+}
+
+pub fn add_service_order_item_db(
+    conn: &mut Connection,
+    service_order_id: i64,
+    input: ServiceOrderItemInput,
+) -> AppResult<ServiceOrderDetail> {
+    let validated = input.validate_and_normalize()?;
+    let tx = conn.transaction()?;
+
+    let _existing = get_active_service_order_row(&tx, service_order_id)?;
+
+    tx.execute(
+        "INSERT INTO service_order_items (
+            service_order_id, kind, description, quantity, unit_price_cents, discount_cents
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            service_order_id,
+            validated.kind.as_str(),
+            validated.description,
+            validated.quantity,
+            validated.unit_price_cents,
+            validated.discount_cents,
+        ],
+    )?;
+
+    tx.execute(
+        "UPDATE service_orders
+         SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1 AND archived_at IS NULL",
+        [service_order_id],
+    )?;
+
+    let detail = get_service_order_detail_db(&tx, service_order_id)?;
+    tx.commit()?;
+    Ok(detail)
+}
+
+pub fn update_service_order_item_db(
+    conn: &mut Connection,
+    item_id: i64,
+    input: ServiceOrderItemInput,
+) -> AppResult<ServiceOrderDetail> {
+    let validated = input.validate_and_normalize()?;
+    let tx = conn.transaction()?;
+
+    let service_order_id: Option<i64> = tx
+        .query_row(
+            "SELECT i.service_order_id
+             FROM service_order_items i
+             JOIN service_orders so ON so.id = i.service_order_id
+             JOIN vehicles v ON v.id = so.vehicle_id
+             JOIN clients c ON c.id = v.client_id
+             WHERE i.id = ?1
+               AND so.archived_at IS NULL
+               AND v.archived_at IS NULL
+               AND c.archived_at IS NULL",
+            [item_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    let Some(service_order_id) = service_order_id else {
+        return Err(AppError::not_found(
+            "Item da ordem de serviço não encontrado.",
+        ));
+    };
+
+    tx.execute(
+        "UPDATE service_order_items
+         SET kind = ?1,
+             description = ?2,
+             quantity = ?3,
+             unit_price_cents = ?4,
+             discount_cents = ?5
+         WHERE id = ?6",
+        params![
+            validated.kind.as_str(),
+            validated.description,
+            validated.quantity,
+            validated.unit_price_cents,
+            validated.discount_cents,
+            item_id,
+        ],
+    )?;
+
+    tx.execute(
+        "UPDATE service_orders
+         SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1 AND archived_at IS NULL",
+        [service_order_id],
+    )?;
+
+    let detail = get_service_order_detail_db(&tx, service_order_id)?;
+    tx.commit()?;
+    Ok(detail)
+}
+
+pub fn remove_service_order_item_db(
+    conn: &mut Connection,
+    item_id: i64,
+) -> AppResult<ServiceOrderDetail> {
+    let tx = conn.transaction()?;
+
+    let service_order_id: Option<i64> = tx
+        .query_row(
+            "SELECT i.service_order_id
+             FROM service_order_items i
+             JOIN service_orders so ON so.id = i.service_order_id
+             JOIN vehicles v ON v.id = so.vehicle_id
+             JOIN clients c ON c.id = v.client_id
+             WHERE i.id = ?1
+               AND so.archived_at IS NULL
+               AND v.archived_at IS NULL
+               AND c.archived_at IS NULL",
+            [item_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    let Some(service_order_id) = service_order_id else {
+        return Err(AppError::not_found(
+            "Item da ordem de serviço não encontrado.",
+        ));
+    };
+
+    tx.execute("DELETE FROM service_order_items WHERE id = ?1", [item_id])?;
+
+    tx.execute(
+        "UPDATE service_orders
+         SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1 AND archived_at IS NULL",
+        [service_order_id],
+    )?;
+
+    let detail = get_service_order_detail_db(&tx, service_order_id)?;
+    tx.commit()?;
+    Ok(detail)
+}
+
+#[tauri::command]
+pub fn list_service_orders(
+    state: State<'_, DbState>,
+    status: Option<ServiceOrderStatus>,
+    search: Option<String>,
+) -> AppResult<Vec<ServiceOrderListItem>> {
+    let conn = state.conn()?;
+    list_service_orders_db(&conn, status, search)
+}
+
+#[tauri::command]
+pub fn get_service_order_detail(
+    state: State<'_, DbState>,
+    id: i64,
+) -> AppResult<ServiceOrderDetail> {
+    let conn = state.conn()?;
+    get_service_order_detail_db(&conn, id)
+}
+
+#[tauri::command]
+pub fn create_service_order(
+    state: State<'_, DbState>,
+    input: CreateServiceOrderInput,
+) -> AppResult<ServiceOrderDetail> {
+    let mut conn = state.conn()?;
+    create_service_order_db(&mut conn, input)
+}
+
+#[tauri::command]
+pub fn update_service_order(
+    state: State<'_, DbState>,
+    id: i64,
+    input: UpdateServiceOrderInput,
+) -> AppResult<ServiceOrderDetail> {
+    let mut conn = state.conn()?;
+    update_service_order_db(&mut conn, id, input)
+}
+
+#[tauri::command]
+pub fn update_service_order_status(
+    state: State<'_, DbState>,
+    id: i64,
+    status: ServiceOrderStatus,
+) -> AppResult<ServiceOrder> {
+    let conn = state.conn()?;
+    update_service_order_status_db(&conn, id, status)
+}
+
+#[tauri::command]
+pub fn archive_service_order(state: State<'_, DbState>, id: i64) -> AppResult<()> {
+    let conn = state.conn()?;
+    archive_service_order_db(&conn, id)
+}
+
+#[tauri::command]
+pub fn add_service_order_item(
+    state: State<'_, DbState>,
+    service_order_id: i64,
+    input: ServiceOrderItemInput,
+) -> AppResult<ServiceOrderDetail> {
+    let mut conn = state.conn()?;
+    add_service_order_item_db(&mut conn, service_order_id, input)
+}
+
+#[tauri::command]
+pub fn update_service_order_item(
+    state: State<'_, DbState>,
+    item_id: i64,
+    input: ServiceOrderItemInput,
+) -> AppResult<ServiceOrderDetail> {
+    let mut conn = state.conn()?;
+    update_service_order_item_db(&mut conn, item_id, input)
+}
+
+#[tauri::command]
+pub fn remove_service_order_item(
+    state: State<'_, DbState>,
+    item_id: i64,
+) -> AppResult<ServiceOrderDetail> {
+    let mut conn = state.conn()?;
+    remove_service_order_item_db(&mut conn, item_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::clients::create_client_db;
+    use crate::commands::vehicles::create_vehicle_db;
+    use crate::db::open_in_memory_db;
+    use crate::models::client::ClientInput;
+    use crate::models::vehicle::VehicleInput;
+
+    fn setup_vehicle(conn: &Connection) -> AppResult<i64> {
+        let client = create_client_db(
+            conn,
+            ClientInput {
+                name: "Marcos".to_string(),
+                phone: Some("11912345678".to_string()),
+                document: None,
+                email: None,
+                notes: None,
+            },
+        )?;
+        let vehicle = create_vehicle_db(
+            conn,
+            VehicleInput {
+                client_id: client.id,
+                plate: "DEF2E45".to_string(),
+                brand: "Ford".to_string(),
+                model: "Ka".to_string(),
+                year: Some(2020),
+                color: None,
+                mileage: None,
+                notes: None,
+            },
+        )?;
+        Ok(vehicle.id)
+    }
+
+    #[test]
+    fn completed_at_transitions_on_update_and_status_change() -> AppResult<()> {
+        let mut conn = open_in_memory_db()?;
+        let vehicle_id = setup_vehicle(&conn)?;
+
+        let created = create_service_order_db(
+            &mut conn,
+            CreateServiceOrderInput {
+                vehicle_id,
+                description: "Revisão completa".to_string(),
+                diagnosis: Some("Troca de fluidos".to_string()),
+                discount_cents: Some(500),
+                footer_notes: Some("Garantia de 90 dias".to_string()),
+                due_at: None,
+                items: vec![ServiceOrderItemInput {
+                    kind: ServiceOrderItemKind::Service,
+                    description: "Mão de obra".to_string(),
+                    quantity: 1,
+                    unit_price_cents: 20_000,
+                    discount_cents: Some(0),
+                }],
+            },
+        )?;
+        assert_eq!(created.order.status, ServiceOrderStatus::Open);
+        assert!(created.order.completed_at.is_none());
+        assert_eq!(created.totals.total_cents, 19_500);
+
+        let completed =
+            update_service_order_status_db(&conn, created.order.id, ServiceOrderStatus::Completed)?;
+        let Some(first_completed_at) = completed.completed_at.clone() else {
+            panic!("expected completed_at to be set");
+        };
+
+        let still_completed = update_service_order_db(
+            &mut conn,
+            created.order.id,
+            UpdateServiceOrderInput {
+                vehicle_id: None,
+                status: ServiceOrderStatus::Completed,
+                description: "Revisão completa finalizada".to_string(),
+                diagnosis: Some("Troca de fluidos".to_string()),
+                discount_cents: 500,
+                footer_notes: Some("Garantia de 90 dias".to_string()),
+                due_at: None,
+            },
+        )?;
+        assert_eq!(
+            still_completed.order.completed_at.as_deref(),
+            Some(first_completed_at.as_str())
+        );
+
+        let reopened = update_service_order_db(
+            &mut conn,
+            created.order.id,
+            UpdateServiceOrderInput {
+                vehicle_id: None,
+                status: ServiceOrderStatus::InProgress,
+                description: "Revisão reaberta".to_string(),
+                diagnosis: None,
+                discount_cents: 500,
+                footer_notes: None,
+                due_at: None,
+            },
+        )?;
+        assert!(reopened.order.completed_at.is_none());
+
+        let recompleted = update_service_order_db(
+            &mut conn,
+            created.order.id,
+            UpdateServiceOrderInput {
+                vehicle_id: None,
+                status: ServiceOrderStatus::Completed,
+                description: "Revisão concluída".to_string(),
+                diagnosis: None,
+                discount_cents: 500,
+                footer_notes: None,
+                due_at: None,
+            },
+        )?;
+        assert!(recompleted.order.completed_at.is_some());
+
+        let canceled =
+            update_service_order_status_db(&conn, created.order.id, ServiceOrderStatus::Canceled)?;
+        assert!(canceled.completed_at.is_none());
+
+        Ok(())
+    }
+
+    #[test]
+    fn item_mutations_bump_updated_at_and_archive_preserves_items() -> AppResult<()> {
+        let mut conn = open_in_memory_db()?;
+        let vehicle_id = setup_vehicle(&conn)?;
+
+        let created = create_service_order_db(
+            &mut conn,
+            CreateServiceOrderInput {
+                vehicle_id,
+                description: "Revisão de freios".to_string(),
+                diagnosis: None,
+                discount_cents: Some(500),
+                footer_notes: None,
+                due_at: None,
+                items: vec![ServiceOrderItemInput {
+                    kind: ServiceOrderItemKind::Service,
+                    description: "Mão de obra".to_string(),
+                    quantity: 1,
+                    unit_price_cents: 20_000,
+                    discount_cents: Some(0),
+                }],
+            },
+        )?;
+
+        conn.execute(
+            "UPDATE service_orders SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?1",
+            [created.order.id],
+        )?;
+        let added = add_service_order_item_db(
+            &mut conn,
+            created.order.id,
+            ServiceOrderItemInput {
+                kind: ServiceOrderItemKind::Part,
+                description: "Filtro de óleo".to_string(),
+                quantity: 1,
+                unit_price_cents: 5_000,
+                discount_cents: Some(500),
+            },
+        )?;
+        assert_ne!(added.order.updated_at, "2020-01-01T00:00:00.000Z");
+        assert_eq!(added.items.len(), 2);
+        assert_eq!(added.totals.total_cents, 24_000);
+
+        let part_item_id = added.items[1].id;
+        conn.execute(
+            "UPDATE service_orders SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?1",
+            [created.order.id],
+        )?;
+        let updated_item = update_service_order_item_db(
+            &mut conn,
+            part_item_id,
+            ServiceOrderItemInput {
+                kind: ServiceOrderItemKind::Part,
+                description: "Filtro de óleo sintético".to_string(),
+                quantity: 2,
+                unit_price_cents: 5_000,
+                discount_cents: Some(0),
+            },
+        )?;
+        assert_ne!(updated_item.order.updated_at, "2020-01-01T00:00:00.000Z");
+        assert_eq!(updated_item.totals.total_cents, 29_500);
+
+        conn.execute(
+            "UPDATE service_orders SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?1",
+            [created.order.id],
+        )?;
+        let removed = remove_service_order_item_db(&mut conn, part_item_id)?;
+        assert_ne!(removed.order.updated_at, "2020-01-01T00:00:00.000Z");
+        assert_eq!(removed.items.len(), 1);
+        assert_eq!(removed.totals.total_cents, 19_500);
+
+        archive_service_order_db(&conn, created.order.id)?;
+        assert!(get_service_order_detail_db(&conn, created.order.id).is_err());
+        assert_eq!(list_service_orders_db(&conn, None, None)?.len(), 0);
+
+        let persisted_items: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM service_order_items WHERE service_order_id = ?1",
+            [created.order.id],
+            |row| row.get(0),
+        )?;
+        assert_eq!(persisted_items, 1);
+
+        Ok(())
+    }
+
+    #[test]
+    fn create_service_order_rolls_back_atomically_on_invalid_item() -> AppResult<()> {
+        let mut conn = open_in_memory_db()?;
+        let vehicle_id = setup_vehicle(&conn)?;
+
+        let res = create_service_order_db(
+            &mut conn,
+            CreateServiceOrderInput {
+                vehicle_id,
+                description: "Teste atômico".to_string(),
+                diagnosis: None,
+                discount_cents: Some(0),
+                footer_notes: None,
+                due_at: None,
+                items: vec![
+                    ServiceOrderItemInput {
+                        kind: ServiceOrderItemKind::Service,
+                        description: "Item válido".to_string(),
+                        quantity: 1,
+                        unit_price_cents: i64::MAX,
+                        discount_cents: None,
+                    },
+                    ServiceOrderItemInput {
+                        kind: ServiceOrderItemKind::Part,
+                        description: "Overflow agregado".to_string(),
+                        quantity: 1,
+                        unit_price_cents: 1,
+                        discount_cents: None,
+                    },
+                ],
+            },
+        );
+        assert!(res.is_err());
+
+        let order_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM service_orders", [], |row| row.get(0))?;
+        assert_eq!(order_count, 0);
+
+        Ok(())
+    }
+}
