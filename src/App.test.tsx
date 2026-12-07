@@ -14,7 +14,7 @@ function setupFullMockIPC() {
     id: 1,
     legalName: "Oficina Inicial Ltda",
     tradeName: "Oficina Inicial",
-    cnpj: "00.000.000/0001-00",
+    cnpj: "12.345.678/0001-95",
     address: "Rua Inicial, 10",
     phone: "(11) 1111-1111",
     email: "inicial@oficina.com",

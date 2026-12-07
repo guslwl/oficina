@@ -103,7 +103,7 @@ function createStatefulMockIPC() {
       id: 1,
       legalName: "Oficina Base Ltda",
       tradeName: "Oficina Base",
-      cnpj: "11.111.111/0001-11",
+      cnpj: "12.345.678/0001-95",
       address: "Rua Base, 50",
       phone: "(11) 2222-3333",
       email: "contato@base.com.br",
@@ -114,7 +114,7 @@ function createStatefulMockIPC() {
         id: 1,
         name: "Mariana Costa",
         phone: "(11) 97777-1111",
-        document: "111.222.333-44",
+        document: "529.982.247-25",
         email: "mariana@exemplo.com",
         notes: null,
         createdAt: "2026-12-01T10:00:00Z",
@@ -581,7 +581,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     await user.clear(tradeInput);
     await user.type(tradeInput, "Horizonte Motors");
     await user.clear(cnpjInput);
-    await user.type(cnpjInput, "98.765.432/0001-10");
+    await user.type(cnpjInput, "11.222.333/0001-81");
     await user.clear(addressInput);
     await user.type(addressInput, "Av. Paulista, 1000 - SP");
     await user.clear(phoneInput);
@@ -607,7 +607,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const clientDialog = screen.getByRole("dialog", { name: "Novo Cliente" });
     await user.type(within(clientDialog).getByLabelText("Nome *"), "Roberto Almeida");
     await user.type(within(clientDialog).getByLabelText("Telefone"), "(11) 96666-5555");
-    await user.type(within(clientDialog).getByLabelText("CPF/CNPJ"), "222.333.444-55");
+    await user.type(within(clientDialog).getByLabelText("CPF/CNPJ"), "111.444.777-35");
     await user.click(within(clientDialog).getByRole("button", { name: "Cadastrar Cliente" }));
 
     expect(await screen.findByText("Roberto Almeida")).toBeInTheDocument();
@@ -616,7 +616,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const marianaRow = screen.getByText("Mariana Costa").closest("tr");
     expect(marianaRow).not.toBeNull();
     if (marianaRow) {
-      await user.click(within(marianaRow).getByRole("button", { name: "Arquivar" }));
+      await user.click(within(marianaRow).getByRole("button", { name: /Arquivar/i }));
     }
     const archiveClientDialog = screen.getByRole("dialog", { name: "Arquivar Cliente" });
     await user.click(within(archiveClientDialog).getByRole("button", { name: "Arquivar Cliente" }));
@@ -631,7 +631,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const robertoRow = screen.getByText("Roberto Almeida").closest("tr");
     expect(robertoRow).not.toBeNull();
     if (robertoRow) {
-      await user.click(within(robertoRow).getByRole("button", { name: "Arquivar" }));
+      await user.click(within(robertoRow).getByRole("button", { name: /Arquivar/i }));
     }
     const archiveRobertoDialog = screen.getByRole("dialog", { name: "Arquivar Cliente" });
     await user.click(
@@ -688,7 +688,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
       ...state.settings,
       legalName: "Auto Mecânica Horizonte Ltda",
       tradeName: "Horizonte Motors",
-      cnpj: "98.765.432/0001-10",
+      cnpj: "11.222.333/0001-81",
       address: "Av. Paulista, 1000 - SP",
       phone: "(11) 4004-5005",
       email: "atendimento@horizonte.com.br",
@@ -757,12 +757,12 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const os11Row = screen.getByText("#11").closest("tr");
     expect(os11Row).not.toBeNull();
     if (os11Row) {
-      await user.click(within(os11Row).getByRole("button", { name: "Editar" }));
+      await user.click(within(os11Row).getByRole("button", { name: /Editar/i }));
     }
 
     const editOsDialog = await screen.findByRole("dialog", { name: /Ordem de Serviço #11/i });
     await user.selectOptions(within(editOsDialog).getByLabelText("Status *"), "completed");
-    await user.click(within(editOsDialog).getByRole("button", { name: "Salvar Dados da OS" }));
+    await user.click(within(editOsDialog).getByRole("button", { name: "Salvar alterações" }));
 
     // Open Print / PDF directly from edit modal
     await user.click(within(editOsDialog).getByRole("button", { name: /Imprimir \/ PDF/i }));
@@ -771,7 +771,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
       name: /Visualização de Impressão — OS #11/i,
     });
     expect(within(printDialog).getByText("Auto Mecânica Horizonte Ltda")).toBeInTheDocument();
-    expect(within(printDialog).getByText(/98\.765\.432\/0001-10/)).toBeInTheDocument();
+    expect(within(printDialog).getByText(/11\.222\.333\/0001-81/)).toBeInTheDocument();
     expect(within(printDialog).getByText("Concluída")).toBeInTheDocument();
     expect(within(printDialog).getByText("Mariana Costa")).toBeInTheDocument();
     expect(within(printDialog).getByText("ABC1D23")).toBeInTheDocument();
@@ -831,7 +831,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     await user.click(within(vehicleDialog).getByRole("button", { name: "Cadastrar Veículo" }));
 
     expect(await screen.findByText("KLM-4567")).toBeInTheDocument();
-    expect(screen.getByText("Carlos Eduardo")).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText("Carlos Eduardo")).toBeInTheDocument();
     expect(state.clients.some((c) => c.name === "Carlos Eduardo")).toBe(true);
     expect(state.vehicles.some((v) => v.plate === "KLM4567")).toBe(true);
   }, 15000);
@@ -951,7 +951,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const os11Row = screen.getByText("#11").closest("tr");
     expect(os11Row).not.toBeNull();
     if (os11Row) {
-      await user.click(within(os11Row).getByRole("button", { name: "Editar" }));
+      await user.click(within(os11Row).getByRole("button", { name: /Editar/i }));
     }
 
     const editOsDialog = await screen.findByRole("dialog", { name: /Ordem de Serviço #11/i });
@@ -1031,8 +1031,8 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     expect(os20Row).not.toBeNull();
     if (os20Row) {
       expect(within(os20Row).getByText("Arquivado")).toBeInTheDocument();
-      expect(within(os20Row).queryByRole("button", { name: "Editar" })).not.toBeInTheDocument();
-      await user.click(within(os20Row).getByRole("button", { name: "Desarquivar" }));
+      expect(within(os20Row).queryByRole("button", { name: /Editar/i })).not.toBeInTheDocument();
+      await user.click(within(os20Row).getByRole("button", { name: /Desarquivar/i }));
     }
     const unarchiveOsDialog = screen.getByRole("dialog", { name: "Desarquivar Ordem de Serviço" });
     await user.click(within(unarchiveOsDialog).getByRole("button", { name: "Desarquivar OS" }));
@@ -1054,7 +1054,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     expect(oldVehicleRow).not.toBeNull();
     if (oldVehicleRow) {
       expect(within(oldVehicleRow).getByText("Arquivado")).toBeInTheDocument();
-      await user.click(within(oldVehicleRow).getByRole("button", { name: "Desarquivar" }));
+      await user.click(within(oldVehicleRow).getByRole("button", { name: /Desarquivar/i }));
     }
     const unarchiveVehicleDialog = screen.getByRole("dialog", { name: "Desarquivar Veículo" });
     await user.click(
@@ -1078,7 +1078,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     expect(pedroRow).not.toBeNull();
     if (pedroRow) {
       expect(within(pedroRow).getByText("Arquivado")).toBeInTheDocument();
-      await user.click(within(pedroRow).getByRole("button", { name: "Desarquivar" }));
+      await user.click(within(pedroRow).getByRole("button", { name: /Desarquivar/i }));
     }
     const unarchiveClientDialog = screen.getByRole("dialog", { name: "Desarquivar Cliente" });
     await user.click(
@@ -1093,7 +1093,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     await user.click(await screen.findByLabelText("Mostrar arquivados"));
     const oldVehicleRow2 = (await screen.findByText("OLD-1234")).closest("tr");
     if (oldVehicleRow2) {
-      await user.click(within(oldVehicleRow2).getByRole("button", { name: "Desarquivar" }));
+      await user.click(within(oldVehicleRow2).getByRole("button", { name: /Desarquivar/i }));
     }
     await user.click(
       within(screen.getByRole("dialog", { name: "Desarquivar Veículo" })).getByRole("button", {
@@ -1108,7 +1108,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     await user.click(await screen.findByLabelText("Mostrar arquivados"));
     const os20Row2 = (await screen.findByText("#20")).closest("tr");
     if (os20Row2) {
-      await user.click(within(os20Row2).getByRole("button", { name: "Desarquivar" }));
+      await user.click(within(os20Row2).getByRole("button", { name: /Desarquivar/i }));
     }
     await user.click(
       within(screen.getByRole("dialog", { name: "Desarquivar Ordem de Serviço" })).getByRole(
@@ -1118,5 +1118,170 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     );
     await user.click(screen.getByLabelText("Mostrar arquivados"));
     expect(await screen.findByText("#20")).toBeInTheDocument();
+  }, 15000);
+
+  it("supports Dashboard KPI drill-down and opening a recent order directly", async () => {
+    const user = userEvent.setup();
+    createStatefulMockIPC();
+
+    render(<App />);
+
+    // Wait for Dashboard KPIs and recent orders
+    const openKpiButton = await screen.findByRole("button", { name: /OS Abertas/i });
+    await user.click(openKpiButton);
+
+    // Navigates to Ordens de Serviço already filtered by status="open"
+    expect(await screen.findByRole("heading", { name: "Ordens de Serviço" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Filtrar por status")).toHaveValue("open");
+
+    // Go back to Painel and open OS #10 directly from recent orders
+    const nav = screen.getByRole("navigation", { name: /Navegação principal/i });
+    await user.click(within(nav).getByRole("button", { name: "Painel" }));
+    const openOrderBtn = await screen.findByRole("button", { name: "#10" });
+    await user.click(openOrderBtn);
+
+    expect(
+      await screen.findByRole("dialog", { name: /Ordem de Serviço #10/i }),
+    ).toBeInTheDocument();
+  }, 15000);
+
+  it("parses Brazilian thousands currency ('1.200') and creates standalone-parts-only OS", async () => {
+    const user = userEvent.setup();
+    const state = createStatefulMockIPC();
+
+    render(<App />);
+
+    const nav = screen.getByRole("navigation", { name: /Navegação principal/i });
+    await user.click(within(nav).getByRole("button", { name: "Ordens de Serviço" }));
+    await user.click(await screen.findByRole("button", { name: "Nova Ordem de Serviço" }));
+
+    const createOsDialog = screen.getByRole("dialog", { name: "Nova Ordem de Serviço" });
+    await user.click(within(createOsDialog).getByLabelText("Veículo *"));
+    await user.click(within(createOsDialog).getByRole("option", { name: /ABC1D23/i }));
+    await user.type(
+      within(createOsDialog).getByLabelText("Descrição / Solicitação *"),
+      "Venda de bateria no balcão",
+    );
+
+    // Leave default Service 1 untouched and add only a standalone part with "1.200"
+    await user.click(within(createOsDialog).getByRole("button", { name: "Peça Avulsa" }));
+    await user.type(within(createOsDialog).getByLabelText("Peça"), "Bateria 60Ah");
+    const unitInput = within(createOsDialog).getByLabelText("Unit. (R$)");
+    await user.clear(unitInput);
+    await user.type(unitInput, "1.200");
+
+    expect(within(createOsDialog).getAllByText(/1\.200,00/).length).toBeGreaterThanOrEqual(1);
+
+    await user.click(
+      within(createOsDialog).getByRole("button", { name: "Criar Ordem de Serviço" }),
+    );
+
+    expect(await screen.findByText("#11")).toBeInTheDocument();
+    const createdItems = state.items.filter((i) => i.serviceOrderId === 11);
+    expect(createdItems).toHaveLength(1);
+    expect(createdItems[0].kind).toBe("part");
+    expect(createdItems[0].unitPriceCents).toBe(120000);
+  }, 15000);
+
+  it("parses pt-BR mileage ('45.000') and requires confirmation when changing vehicle owner", async () => {
+    const user = userEvent.setup();
+    const state = createStatefulMockIPC();
+    state.clients.push({
+      id: 2,
+      name: "Lucas Pereira",
+      phone: "(11) 98888-2222",
+      document: null,
+      email: null,
+      notes: null,
+      createdAt: "2026-12-01T10:00:00Z",
+      updatedAt: "2026-12-01T10:00:00Z",
+      archivedAt: null,
+    });
+
+    render(<App />);
+
+    const nav = screen.getByRole("navigation", { name: /Navegação principal/i });
+    await user.click(within(nav).getByRole("button", { name: "Veículos" }));
+
+    // 1. Create vehicle with "45.000" mileage -> saved as 45000
+    await user.click(await screen.findByRole("button", { name: "Novo Veículo" }));
+    const createDialog = screen.getByRole("dialog", { name: "Novo Veículo" });
+    await user.click(within(createDialog).getByLabelText("Cliente *"));
+    await user.click(within(createDialog).getByRole("option", { name: /Mariana Costa/i }));
+    await user.type(within(createDialog).getByLabelText("Placa *"), "QWE1R23");
+    await user.type(within(createDialog).getByLabelText("Marca *"), "Hyundai");
+    await user.type(within(createDialog).getByLabelText("Modelo *"), "HB20");
+    await user.type(within(createDialog).getByLabelText("Quilometragem"), "45.000");
+    await user.click(within(createDialog).getByRole("button", { name: "Cadastrar Veículo" }));
+
+    expect(await screen.findByText("QWE1R23")).toBeInTheDocument();
+    expect(screen.getByText("45.000 km")).toBeInTheDocument();
+    expect(state.vehicles.find((v) => v.plate === "QWE1R23")?.mileage).toBe(45000);
+
+    // 2. Edit vehicle and change owner -> requires explicit ownership-transfer checkbox
+    const row = screen.getByText("QWE1R23").closest("tr");
+    expect(row).not.toBeNull();
+    if (row) {
+      await user.click(within(row).getByRole("button", { name: /Editar/i }));
+    }
+    const editDialog = await screen.findByRole("dialog", { name: "Editar Veículo" });
+    const ownerInput = within(editDialog).getByLabelText("Cliente *");
+    await user.click(ownerInput);
+    await user.type(ownerInput, "Lucas");
+    await user.click(within(editDialog).getByRole("option", { name: /Lucas Pereira/i }));
+
+    const saveBtn = within(editDialog).getByRole("button", { name: "Salvar Alterações" });
+    expect(saveBtn).toBeDisabled();
+    const confirmCheckbox = within(editDialog).getByLabelText(
+      /Confirmo a transferência de proprietário/i,
+    );
+    await user.click(confirmCheckbox);
+    expect(saveBtn).toBeEnabled();
+    await user.click(saveBtn);
+
+    expect(state.vehicles.find((v) => v.plate === "QWE1R23")?.clientId).toBe(2);
+  }, 15000);
+
+  it("guards printing dirty OS edits and isolates Escape on stacked Print modal", async () => {
+    const user = userEvent.setup();
+    const state = createStatefulMockIPC();
+
+    render(<App />);
+
+    const nav = screen.getByRole("navigation", { name: /Navegação principal/i });
+    await user.click(within(nav).getByRole("button", { name: "Ordens de Serviço" }));
+
+    const row = (await screen.findByText("#10")).closest("tr");
+    expect(row).not.toBeNull();
+    if (row) {
+      await user.click(within(row).getByRole("button", { name: /Editar/i }));
+    }
+
+    const editDialog = await screen.findByRole("dialog", { name: /Ordem de Serviço #10/i });
+    const descInput = within(editDialog).getByLabelText("Descrição / Solicitação *");
+    await user.clear(descInput);
+    await user.type(descInput, "Inspeção atualizada para impressão");
+
+    // Clicking Print while dirty shows Save & Print guard instead of printing stale snapshot
+    await user.click(within(editDialog).getByRole("button", { name: /Imprimir \/ PDF/i }));
+    const saveAndPrintBtn = await within(editDialog).findByRole("button", {
+      name: "Salvar e Imprimir",
+    });
+    await user.click(saveAndPrintBtn);
+
+    const printDialog = await screen.findByRole("dialog", {
+      name: /Visualização de Impressão — OS #10/i,
+    });
+    expect(within(printDialog).getByText("Inspeção atualizada para impressão")).toBeInTheDocument();
+    expect(state.orders.find((o) => o.id === 10)?.description).toBe(
+      "Inspeção atualizada para impressão",
+    );
+
+    // Escape closes ONLY the topmost Print modal, keeping Edit modal open
+    await user.keyboard("{Escape}");
+    expect(
+      screen.queryByRole("dialog", { name: /Visualização de Impressão — OS #10/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: /Ordem de Serviço #10/i })).toBeInTheDocument();
   }, 15000);
 });

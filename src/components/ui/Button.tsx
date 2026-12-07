@@ -1,10 +1,10 @@
 import { Loader2 } from "lucide-react";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ComponentPropsWithRef, ReactNode } from "react";
 
 export type ButtonVariant = "primary" | "secondary" | "danger" | "ghost";
 export type ButtonSize = "sm" | "md" | "lg";
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends ComponentPropsWithRef<"button"> {
   variant?: ButtonVariant;
   size?: ButtonSize;
   loading?: boolean;
@@ -15,11 +15,11 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
     "bg-blue-600 text-white hover:bg-blue-700 active:bg-blue-800 border-transparent shadow-xs focus-visible:ring-blue-500",
   secondary:
-    "bg-white text-slate-700 hover:bg-slate-50 active:bg-slate-100 border-slate-300 shadow-xs focus-visible:ring-slate-400",
+    "bg-white text-slate-700 hover:bg-slate-50 active:bg-slate-100 border-slate-300 shadow-xs focus-visible:ring-blue-500",
   danger:
     "bg-red-600 text-white hover:bg-red-700 active:bg-red-800 border-transparent shadow-xs focus-visible:ring-red-500",
   ghost:
-    "bg-transparent text-slate-700 hover:bg-slate-100 active:bg-slate-200 border-transparent focus-visible:ring-slate-400",
+    "bg-transparent text-slate-700 hover:bg-slate-100 active:bg-slate-200 border-transparent focus-visible:ring-blue-500",
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
@@ -50,7 +50,7 @@ export function Button({
       {...rest}
     >
       {loading ? (
-        <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
+        <Loader2 className="h-4 w-4 motion-safe:animate-spin shrink-0" aria-hidden="true" />
       ) : icon ? (
         <span className="shrink-0 inline-flex items-center" aria-hidden="true">
           {icon}

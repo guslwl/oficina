@@ -1,5 +1,16 @@
-import { Archive, ArchiveRestore, Pencil, Plus, Search } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  Archive,
+  ArchiveRestore,
+  Car,
+  FileText,
+  Pencil,
+  Plus,
+  Search,
+  Users,
+  X,
+} from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   archiveClient,
   createClient,
@@ -7,13 +18,32 @@ import {
   unarchiveClient,
   updateClient,
 } from "../api/clients";
+import { listVehicles } from "../api/vehicles";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Modal } from "../components/ui/Modal";
+import { useToast } from "../components/ui/Toast";
 import type { Client, ClientInput } from "../types/client";
 import { AppError } from "../types/error";
-import { toOptionalTrimmed } from "../utils/format";
+import type { NavigateHandler, ScreenNavigationContext } from "../types/navigation";
+import type { VehicleWithClient } from "../types/vehicle";
+import {
+  formatCpfCnpj,
+  formatInteger,
+  formatPhone,
+  formatPlate,
+  isValidCpfCnpj,
+  isValidEmail,
+  isValidPhone,
+  toOptionalTrimmed,
+} from "../utils/format";
+
+export interface ClientsPageProps {
+  onNavigate?: NavigateHandler;
+  initialContext?: ScreenNavigationContext | null;
+  onConsumeContext?: () => void;
+}
 
 interface ClientFormState {
   name: string;
@@ -31,16 +61,134 @@ const EMPTY_FORM: ClientFormState = {
   notes: "",
 };
 
-export function ClientsPage() {
+const SEARCH_DEBOUNCE_MS = 200;
+
+function validateClientForm(form: ClientFormState): Record<string, string> {
+  const errors: Record<string, string> = {};
+
+  if (!form.name.trim()) {
+    errors.name = "Nome do cliente é obrigatório.";
+  }
+
+  if (form.phone.trim() && !isValidPhone(form.phone)) {
+    errors.phone = "Telefone inválido. Informe DDD + número (10 ou 11 dígitos).";
+  }
+
+  if (form.document.trim() && !isValidCpfCnpj(form.document)) {
+    errors.document = "CPF/CNPJ inválido. Verifique os dígitos informados.";
+  }
+
+  if (form.email.trim() && !isValidEmail(form.email)) {
+    errors.email = "E-mail inválido.";
+  }
+
+  return errors;
+}
+
+function ClientNotesIndicator({ notes }: { notes: string | null }) {
+  const trimmed = notes?.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  return (
+    <span
+      title={`Possui observações: ${trimmed}`}
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600"
+    >
+      <FileText className="h-3 w-3" aria-hidden="true" />
+      <span className="sr-only">Possui observações</span>
+    </span>
+  );
+}
+
+interface ClientActionButtonsProps {
+  client: Client;
+  isArchived: boolean;
+  onNavigate?: NavigateHandler;
+  onEdit: (client: Client) => void;
+  onArchive: (client: Client) => void;
+  onUnarchive: (client: Client) => void;
+}
+
+function ClientActionButtons({
+  client,
+  isArchived,
+  onNavigate,
+  onEdit,
+  onArchive,
+  onUnarchive,
+}: ClientActionButtonsProps) {
+  if (isArchived) {
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        icon={<ArchiveRestore className="h-3.5 w-3.5" />}
+        aria-label={`Desarquivar cliente ${client.name}`}
+        onClick={() => onUnarchive(client)}
+        className="text-emerald-700 hover:bg-emerald-50"
+      >
+        Desarquivar
+      </Button>
+    );
+  }
+
+  return (
+    <>
+      {onNavigate ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={<Car className="h-3.5 w-3.5" />}
+          title={`Ver veículos de ${client.name}`}
+          onClick={() => onNavigate("vehicles", { clientId: client.id })}
+        >
+          Veículos
+        </Button>
+      ) : null}
+      <Button
+        variant="ghost"
+        size="sm"
+        icon={<Pencil className="h-3.5 w-3.5" />}
+        aria-label={`Editar cliente ${client.name}`}
+        onClick={() => onEdit(client)}
+      >
+        Editar
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        icon={<Archive className="h-3.5 w-3.5" />}
+        aria-label={`Arquivar cliente ${client.name}`}
+        onClick={() => onArchive(client)}
+        className="text-slate-600 hover:bg-red-50 hover:text-red-700"
+      >
+        Arquivar
+      </Button>
+    </>
+  );
+}
+
+export function ClientsPage({
+  onNavigate,
+  initialContext = null,
+  onConsumeContext,
+}: ClientsPageProps = {}) {
+  const { showToast } = useToast();
+
   const [clients, setClients] = useState<Client[]>([]);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => initialContext?.search ?? "");
+  const [debouncedSearch, setDebouncedSearch] = useState(() => initialContext?.search ?? "");
   const [showArchived, setShowArchived] = useState(false);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState<string | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingClient, setEditingClient] = useState<Client | null>(null);
+  const [initialForm, setInitialForm] = useState<ClientFormState>(EMPTY_FORM);
   const [form, setForm] = useState<ClientFormState>(EMPTY_FORM);
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -48,67 +196,201 @@ export function ClientsPage() {
   const [archiveTarget, setArchiveTarget] = useState<Client | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [archiveConflict, setArchiveConflict] = useState(false);
+  const [archiveLinkedVehicles, setArchiveLinkedVehicles] = useState<VehicleWithClient[]>([]);
+  const [loadingArchiveVehicles, setLoadingArchiveVehicles] = useState(false);
 
   const [unarchiveTarget, setUnarchiveTarget] = useState<Client | null>(null);
   const [unarchiving, setUnarchiving] = useState(false);
   const [unarchiveError, setUnarchiveError] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
+  const requestIdRef = useRef(0);
+  const archiveTargetIdRef = useRef<number | null>(null);
+  const onConsumeContextRef = useRef(onConsumeContext);
+  onConsumeContextRef.current = onConsumeContext;
+
+  const searchRef = useRef(debouncedSearch);
+  searchRef.current = debouncedSearch;
+  const showArchivedRef = useRef(showArchived);
+  showArchivedRef.current = showArchived;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!initialContext) {
+      return;
+    }
+    if (typeof initialContext.search === "string") {
+      setSearch(initialContext.search);
+      setDebouncedSearch(initialContext.search);
+    }
+    onConsumeContextRef.current?.();
+  }, [initialContext]);
+
+  useEffect(() => {
+    if (search === "") {
+      setDebouncedSearch("");
+      return;
+    }
+    if (search === debouncedSearch) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [search, debouncedSearch]);
+
   const loadClients = useCallback(async (searchTerm: string, includeArchived: boolean) => {
+    const requestId = ++requestIdRef.current;
     setLoading(true);
     setPageError(null);
     try {
       const data = await listClients(searchTerm, includeArchived);
+      if (!mountedRef.current || requestId !== requestIdRef.current) {
+        return;
+      }
       setClients(data);
     } catch (err) {
+      if (!mountedRef.current || requestId !== requestIdRef.current) {
+        return;
+      }
       setPageError(
         err instanceof AppError ? err.message : "Não foi possível carregar os clientes.",
       );
     } finally {
-      setLoading(false);
+      if (mountedRef.current && requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    void loadClients(search, showArchived);
-  }, [loadClients, search, showArchived]);
+    void loadClients(debouncedSearch, showArchived);
+  }, [loadClients, debouncedSearch, showArchived]);
+
+  const isDirty =
+    form.name !== initialForm.name ||
+    form.phone !== initialForm.phone ||
+    form.document !== initialForm.document ||
+    form.email !== initialForm.email ||
+    form.notes !== initialForm.notes;
 
   function openCreateModal() {
     setEditingClient(null);
+    setInitialForm(EMPTY_FORM);
     setForm(EMPTY_FORM);
+    setDiscardConfirmOpen(false);
     setFormError(null);
     setFieldErrors({});
     setFormOpen(true);
   }
 
   function openEditModal(client: Client) {
-    setEditingClient(client);
-    setForm({
+    const initial: ClientFormState = {
       name: client.name,
-      phone: client.phone,
-      document: client.document ?? "",
+      phone: formatPhone(client.phone),
+      document: formatCpfCnpj(client.document),
       email: client.email ?? "",
       notes: client.notes ?? "",
-    });
+    };
+    setEditingClient(client);
+    setInitialForm(initial);
+    setForm(initial);
+    setDiscardConfirmOpen(false);
     setFormError(null);
     setFieldErrors({});
     setFormOpen(true);
   }
 
+  function closeFormModalImmediately() {
+    setDiscardConfirmOpen(false);
+    setFormOpen(false);
+  }
+
+  function requestCloseFormModal() {
+    if (saving || archiving) {
+      return;
+    }
+    if (isDirty) {
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    closeFormModalImmediately();
+  }
+
+  function updateFormField(field: keyof ClientFormState, value: string) {
+    setForm((prev) => ({ ...prev, [field]: value }));
+    setFieldErrors((prev) => {
+      if (!prev[field]) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  }
+
+  function openArchiveModal(client: Client) {
+    archiveTargetIdRef.current = client.id;
+    setArchiveError(null);
+    setArchiveConflict(false);
+    setArchiveLinkedVehicles([]);
+    setLoadingArchiveVehicles(false);
+    setArchiveTarget(client);
+  }
+
+  function closeArchiveModal() {
+    if (archiving) {
+      return;
+    }
+    archiveTargetIdRef.current = null;
+    setArchiveTarget(null);
+    setArchiveError(null);
+    setArchiveConflict(false);
+    setArchiveLinkedVehicles([]);
+    setLoadingArchiveVehicles(false);
+  }
+
+  function openUnarchiveModal(client: Client) {
+    setUnarchiveError(null);
+    setUnarchiveTarget(client);
+  }
+
+  function clearFilters() {
+    setSearch("");
+    setDebouncedSearch("");
+    setShowArchived(false);
+  }
+
   async function handleSave(event: FormEvent) {
     event.preventDefault();
+    if (saving) {
+      return;
+    }
+
+    setDiscardConfirmOpen(false);
     setFormError(null);
     setFieldErrors({});
 
-    const trimmedName = form.name.trim();
-    if (!trimmedName) {
-      setFieldErrors({ name: "Nome do cliente é obrigatório." });
+    const validationErrors = validateClientForm(form);
+    if (Object.keys(validationErrors).length > 0) {
+      setFieldErrors(validationErrors);
       return;
     }
 
     const input: ClientInput = {
-      name: trimmedName,
-      phone: form.phone.trim(),
-      document: toOptionalTrimmed(form.document),
+      name: form.name.trim(),
+      phone: formatPhone(form.phone),
+      document: toOptionalTrimmed(formatCpfCnpj(form.document)),
       email: toOptionalTrimmed(form.email),
       notes: toOptionalTrimmed(form.notes),
     };
@@ -116,12 +398,22 @@ export function ClientsPage() {
     setSaving(true);
     try {
       if (editingClient) {
-        await updateClient(editingClient.id, input);
+        const updated = await updateClient(editingClient.id, input);
+        closeFormModalImmediately();
+        await loadClients(debouncedSearch, showArchived);
+        showToast({
+          message: `Cliente "${updated.name}" atualizado com sucesso.`,
+          variant: "success",
+        });
       } else {
-        await createClient(input);
+        const created = await createClient(input);
+        closeFormModalImmediately();
+        await loadClients(debouncedSearch, showArchived);
+        showToast({
+          message: `Cliente "${created.name}" cadastrado com sucesso.`,
+          variant: "success",
+        });
       }
-      setFormOpen(false);
-      await loadClients(search, showArchived);
     } catch (err) {
       if (err instanceof AppError) {
         if (err.field) {
@@ -138,34 +430,87 @@ export function ClientsPage() {
   }
 
   async function handleConfirmArchive() {
-    if (!archiveTarget) {
+    if (!archiveTarget || archiving) {
       return;
     }
+    const target = archiveTarget;
     setArchiving(true);
     setArchiveError(null);
+    setArchiveConflict(false);
+    setArchiveLinkedVehicles([]);
     try {
-      await archiveClient(archiveTarget.id);
+      await archiveClient(target.id);
+      archiveTargetIdRef.current = null;
       setArchiveTarget(null);
-      await loadClients(search, showArchived);
+      setArchiveLinkedVehicles([]);
+      await loadClients(debouncedSearch, showArchived);
+      showToast({
+        message: `Cliente "${target.name}" arquivado.`,
+        variant: "info",
+        actionLabel: "Desfazer",
+        onAction: () => {
+          void (async () => {
+            try {
+              const restored = await unarchiveClient(target.id);
+              if (mountedRef.current) {
+                await loadClients(searchRef.current, showArchivedRef.current);
+              }
+              showToast({
+                message: `Cliente "${restored.name}" restaurado.`,
+                variant: "success",
+              });
+            } catch (err) {
+              showToast({
+                message:
+                  err instanceof AppError ? err.message : "Não foi possível restaurar o cliente.",
+                variant: "error",
+              });
+            }
+          })();
+        },
+      });
     } catch (err) {
+      const isConflict = err instanceof AppError && err.code === "CONFLICT";
+      setArchiveConflict(isConflict);
       setArchiveError(
         err instanceof AppError ? err.message : "Não foi possível arquivar o cliente.",
       );
+
+      if (isConflict) {
+        setLoadingArchiveVehicles(true);
+        try {
+          const linked = await listVehicles({ clientId: target.id });
+          if (mountedRef.current && archiveTargetIdRef.current === target.id) {
+            setArchiveLinkedVehicles(linked);
+          }
+        } catch {
+          // Keep conflict error feedback even if linked vehicles cannot be loaded
+        } finally {
+          if (mountedRef.current && archiveTargetIdRef.current === target.id) {
+            setLoadingArchiveVehicles(false);
+          }
+        }
+      }
     } finally {
       setArchiving(false);
     }
   }
 
   async function handleConfirmUnarchive() {
-    if (!unarchiveTarget) {
+    if (!unarchiveTarget || unarchiving) {
       return;
     }
+    const target = unarchiveTarget;
     setUnarchiving(true);
     setUnarchiveError(null);
     try {
-      await unarchiveClient(unarchiveTarget.id);
+      const restored = await unarchiveClient(target.id);
       setUnarchiveTarget(null);
-      await loadClients(search, showArchived);
+      await loadClients(debouncedSearch, showArchived);
+      showToast({
+        message: `Cliente "${restored.name}" restaurado com sucesso.`,
+        variant: "success",
+      });
     } catch (err) {
       setUnarchiveError(
         err instanceof AppError ? err.message : "Não foi possível desarquivar o cliente.",
@@ -175,12 +520,15 @@ export function ClientsPage() {
     }
   }
 
+  const hasActiveFilters = search.trim() !== "" || showArchived;
+  const isUpdatingExistingList = loading && clients.length > 0;
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900">Clientes</h1>
-          <p className="text-sm text-slate-500">Cadastro e gerenciamento de clientes ativos.</p>
+          <p className="text-sm text-slate-600">Cadastro e gerenciamento de clientes ativos.</p>
         </div>
         <Button icon={<Plus className="h-4 w-4" />} onClick={openCreateModal}>
           Novo Cliente
@@ -197,10 +545,23 @@ export function ClientsPage() {
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por nome, telefone ou CPF/CNPJ..."
+            placeholder="Buscar por nome, telefone, CPF/CNPJ ou e-mail..."
             aria-label="Buscar clientes"
-            className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
+            className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-9 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 [&::-webkit-search-cancel-button]:hidden"
           />
+          {search ? (
+            <button
+              type="button"
+              aria-label="Limpar busca"
+              onClick={() => {
+                setSearch("");
+                setDebouncedSearch("");
+              }}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
 
         <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 select-none hover:bg-slate-50">
@@ -212,32 +573,123 @@ export function ClientsPage() {
           />
           <span>Mostrar arquivados</span>
         </label>
+
+        {!pageError && !(loading && clients.length === 0) ? (
+          <span className="text-xs font-medium text-slate-600 sm:ml-auto tabular-nums">
+            {`${formatInteger(clients.length)} cliente(s)`}
+          </span>
+        ) : null}
       </div>
 
-      {pageError ? (
+      {pageError && clients.length > 0 ? (
         <div
-          className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700"
           role="alert"
         >
-          {pageError}
+          <span>{pageError}</span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void loadClients(debouncedSearch, showArchived)}
+            loading={loading}
+          >
+            Tentar novamente
+          </Button>
         </div>
       ) : null}
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
+      <div
+        aria-busy={isUpdatingExistingList ? "true" : undefined}
+        className={`overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs ${
+          isUpdatingExistingList ? "opacity-60 transition-opacity" : "transition-opacity"
+        }`}
+      >
         {loading && clients.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">Carregando clientes...</div>
+          <div className="p-8 text-center text-sm text-slate-600">Carregando clientes...</div>
         ) : clients.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">Nenhum cliente encontrado.</div>
+          pageError ? (
+            <div className="flex flex-col items-center px-6 py-10 text-center" role="alert">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-600">
+                <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <p className="mt-3 text-sm font-medium text-slate-900">{pageError}</p>
+              <p className="mt-1 max-w-md text-sm text-slate-600">
+                Verifique sua conexão com a base local e tente carregar a lista novamente.
+              </p>
+              <div className="mt-4">
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={() => void loadClients(debouncedSearch, showArchived)}
+                  loading={loading}
+                >
+                  Tentar novamente
+                </Button>
+              </div>
+            </div>
+          ) : hasActiveFilters ? (
+            <div className="flex flex-col items-center px-6 py-10 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-600">
+                <Search className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <p className="mt-3 text-sm font-medium text-slate-900">
+                Nenhum cliente encontrado para os filtros aplicados.
+              </p>
+              <p className="mt-1 max-w-md text-sm text-slate-600">
+                Ajuste o termo de busca ou limpe os filtros para visualizar todos os clientes
+                ativos.
+              </p>
+              <div className="mt-4">
+                <Button variant="secondary" size="md" onClick={clearFilters}>
+                  Limpar filtros
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center px-6 py-10 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-50 text-blue-600">
+                <Users className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <p className="mt-3 text-sm font-medium text-slate-900">
+                Nenhum cliente cadastrado ainda.
+              </p>
+              <p className="mt-1 max-w-md text-sm text-slate-600">
+                Cadastre o primeiro cliente para vincular veículos e registrar ordens de serviço.
+              </p>
+              <div className="mt-4">
+                <Button
+                  variant="primary"
+                  size="md"
+                  icon={<Plus className="h-4 w-4" />}
+                  onClick={openCreateModal}
+                >
+                  Cadastrar primeiro cliente
+                </Button>
+              </div>
+            </div>
+          )
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+              <caption className="sr-only">Lista de clientes</caption>
+              <thead className="bg-slate-50 text-xs uppercase text-slate-600">
                 <tr>
-                  <th className="border-b border-slate-200 px-4 py-3 font-medium">Nome</th>
-                  <th className="border-b border-slate-200 px-4 py-3 font-medium">Telefone</th>
-                  <th className="border-b border-slate-200 px-4 py-3 font-medium">CPF/CNPJ</th>
-                  <th className="border-b border-slate-200 px-4 py-3 font-medium">E-mail</th>
-                  <th className="border-b border-slate-200 px-4 py-3 text-right font-medium">
+                  <th scope="col" className="border-b border-slate-200 px-4 py-3 font-medium">
+                    Nome
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-4 py-3 font-medium">
+                    Telefone
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-4 py-3 font-medium">
+                    CPF/CNPJ
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-4 py-3 font-medium">
+                    E-mail
+                  </th>
+                  <th
+                    scope="col"
+                    className="border-b border-slate-200 px-4 py-3 text-right font-medium"
+                  >
                     Ações
                   </th>
                 </tr>
@@ -245,6 +697,9 @@ export function ClientsPage() {
               <tbody className="divide-y divide-slate-200">
                 {clients.map((client) => {
                   const isArchived = client.archivedAt !== null;
+                  const formattedPhone = formatPhone(client.phone);
+                  const formattedDocument = formatCpfCnpj(client.document);
+
                   return (
                     <tr
                       key={client.id}
@@ -256,54 +711,39 @@ export function ClientsPage() {
                     >
                       <td className="px-4 py-3 font-medium text-slate-900">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className={isArchived ? "text-slate-500" : undefined}>
+                          <span
+                            title={client.name}
+                            className={`max-w-[220px] truncate ${
+                              isArchived ? "text-slate-500" : ""
+                            }`.trim()}
+                          >
                             {client.name}
                           </span>
+                          <ClientNotesIndicator notes={client.notes} />
                           {isArchived ? <Badge variant="neutral">Arquivado</Badge> : null}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-slate-600">{client.phone || "—"}</td>
-                      <td className="px-4 py-3 text-slate-600">{client.document || "—"}</td>
-                      <td className="px-4 py-3 text-slate-600">{client.email || "—"}</td>
+                      <td className="px-4 py-3 whitespace-nowrap tabular-nums text-slate-600">
+                        {formattedPhone || "—"}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap tabular-nums text-slate-600">
+                        {formattedDocument || "—"}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">
+                        <div title={client.email ?? undefined} className="max-w-[220px] truncate">
+                          {client.email || "—"}
+                        </div>
+                      </td>
                       <td className="px-4 py-3">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {isArchived ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              icon={<ArchiveRestore className="h-3.5 w-3.5 text-emerald-700" />}
-                              onClick={() => {
-                                setUnarchiveError(null);
-                                setUnarchiveTarget(client);
-                              }}
-                              className="text-emerald-700 hover:bg-emerald-50"
-                            >
-                              Desarquivar
-                            </Button>
-                          ) : (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                icon={<Pencil className="h-3.5 w-3.5" />}
-                                onClick={() => openEditModal(client)}
-                              >
-                                Editar
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                icon={<Archive className="h-3.5 w-3.5 text-red-600" />}
-                                onClick={() => {
-                                  setArchiveError(null);
-                                  setArchiveTarget(client);
-                                }}
-                                className="text-red-600 hover:bg-red-50"
-                              >
-                                Arquivar
-                              </Button>
-                            </>
-                          )}
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <ClientActionButtons
+                            client={client}
+                            isArchived={isArchived}
+                            onNavigate={onNavigate}
+                            onEdit={openEditModal}
+                            onArchive={openArchiveModal}
+                            onUnarchive={openUnarchiveModal}
+                          />
                         </div>
                       </td>
                     </tr>
@@ -317,12 +757,13 @@ export function ClientsPage() {
 
       <Modal
         open={formOpen}
-        onClose={() => setFormOpen(false)}
+        onClose={requestCloseFormModal}
+        dismissible={!saving && !archiving}
         title={editingClient ? "Editar Cliente" : "Novo Cliente"}
         size="md"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setFormOpen(false)} disabled={saving}>
+            <Button variant="secondary" onClick={requestCloseFormModal} disabled={saving}>
               Cancelar
             </Button>
             <Button type="submit" form="client-form" loading={saving}>
@@ -331,7 +772,34 @@ export function ClientsPage() {
           </>
         }
       >
-        <form id="client-form" onSubmit={handleSave} className="space-y-4">
+        {discardConfirmOpen ? (
+          <div
+            role="alert"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900"
+          >
+            <span className="font-medium">Há alterações não salvas. Deseja descartar?</span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setDiscardConfirmOpen(false)}
+                disabled={saving}
+              >
+                Continuar editando
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={closeFormModalImmediately}
+                disabled={saving}
+              >
+                Descartar
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        <form id="client-form" onSubmit={handleSave} noValidate className="space-y-4">
           {formError ? (
             <div
               className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
@@ -344,27 +812,37 @@ export function ClientsPage() {
           <Input
             label="Nome *"
             value={form.name}
-            onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
+            onChange={(e) => updateFormField("name", e.target.value)}
             placeholder="Nome completo ou razão social"
             error={fieldErrors.name}
+            disabled={saving}
             required
           />
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Input
               label="Telefone"
+              type="tel"
+              inputMode="tel"
               value={form.phone}
-              onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))}
+              onChange={(e) => updateFormField("phone", e.target.value)}
+              onBlur={() => setForm((prev) => ({ ...prev, phone: formatPhone(prev.phone) }))}
               placeholder="(11) 99999-9999"
               error={fieldErrors.phone}
+              disabled={saving}
             />
 
             <Input
               label="CPF/CNPJ"
+              inputMode="numeric"
               value={form.document}
-              onChange={(e) => setForm((prev) => ({ ...prev, document: e.target.value }))}
-              placeholder="000.000.000-00"
+              onChange={(e) => updateFormField("document", e.target.value)}
+              onBlur={() =>
+                setForm((prev) => ({ ...prev, document: formatCpfCnpj(prev.document) }))
+              }
+              placeholder="000.000.000-00 ou 00.000.000/0001-00"
               error={fieldErrors.document}
+              disabled={saving}
             />
           </div>
 
@@ -372,9 +850,10 @@ export function ClientsPage() {
             label="E-mail"
             type="email"
             value={form.email}
-            onChange={(e) => setForm((prev) => ({ ...prev, email: e.target.value }))}
+            onChange={(e) => updateFormField("email", e.target.value)}
             placeholder="cliente@email.com"
             error={fieldErrors.email}
+            disabled={saving}
           />
 
           <div className="flex flex-col gap-1">
@@ -385,22 +864,35 @@ export function ClientsPage() {
               id="client-notes"
               rows={3}
               value={form.notes}
-              onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))}
+              onChange={(e) => updateFormField("notes", e.target.value)}
               placeholder="Anotações adicionais sobre o cliente..."
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
+              disabled={saving}
+              aria-invalid={Boolean(fieldErrors.notes)}
+              aria-describedby={fieldErrors.notes ? "client-notes-error" : undefined}
+              className={`w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-0 disabled:bg-slate-100 disabled:text-slate-500 ${
+                fieldErrors.notes
+                  ? "border-red-500 focus:border-red-500 focus:ring-red-200"
+                  : "border-slate-300 focus:border-blue-500 focus:ring-blue-200"
+              }`}
             />
+            {fieldErrors.notes ? (
+              <p id="client-notes-error" className="text-xs font-medium text-red-600" role="alert">
+                {fieldErrors.notes}
+              </p>
+            ) : null}
           </div>
         </form>
       </Modal>
 
       <Modal
         open={archiveTarget !== null}
-        onClose={() => setArchiveTarget(null)}
+        onClose={closeArchiveModal}
+        dismissible={!archiving}
         title="Arquivar Cliente"
         size="md"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setArchiveTarget(null)} disabled={archiving}>
+            <Button variant="secondary" onClick={closeArchiveModal} disabled={archiving}>
               Cancelar
             </Button>
             <Button variant="danger" onClick={handleConfirmArchive} loading={archiving}>
@@ -416,10 +908,50 @@ export function ClientsPage() {
           </p>
           {archiveError ? (
             <div
-              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+              className="space-y-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
               role="alert"
             >
-              {archiveError}
+              <p>{archiveError}</p>
+            </div>
+          ) : null}
+
+          {archiveConflict ? (
+            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              {loadingArchiveVehicles ? (
+                <p className="text-xs text-slate-600">Carregando veículos ativos vinculados...</p>
+              ) : archiveLinkedVehicles.length > 0 ? (
+                <>
+                  <p className="text-xs font-semibold text-slate-700">
+                    Veículos ativos vinculados ({formatInteger(archiveLinkedVehicles.length)}):
+                  </p>
+                  <ul className="space-y-1 text-xs text-slate-700">
+                    {archiveLinkedVehicles.map((vehicle) => (
+                      <li key={vehicle.id}>
+                        <span className="font-mono font-medium">{formatPlate(vehicle.plate)}</span>{" "}
+                        — {vehicle.brand} {vehicle.model}
+                        {vehicle.year ? ` (${vehicle.year})` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+
+              {onNavigate && archiveTarget ? (
+                <div className="pt-1">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<Car className="h-3.5 w-3.5" />}
+                    onClick={() => {
+                      const clientId = archiveTarget.id;
+                      closeArchiveModal();
+                      onNavigate("vehicles", { clientId });
+                    }}
+                  >
+                    Ver veículos do cliente
+                  </Button>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -427,7 +959,12 @@ export function ClientsPage() {
 
       <Modal
         open={unarchiveTarget !== null}
-        onClose={() => setUnarchiveTarget(null)}
+        onClose={() => {
+          if (!unarchiving) {
+            setUnarchiveTarget(null);
+          }
+        }}
+        dismissible={!unarchiving}
         title="Desarquivar Cliente"
         size="md"
         footer={

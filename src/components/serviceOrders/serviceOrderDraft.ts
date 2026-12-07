@@ -166,10 +166,10 @@ export function draftStateToItemInputs(draft: DraftItemsState): ServiceOrderItem
   for (const svc of draft.services) {
     const isSingleBlankDefault =
       draft.services.length === 1 &&
-      draft.standaloneParts.length === 0 &&
-      !svc.description.trim() &&
+      svc.description.trim() === "" &&
       svc.parts.length === 0 &&
-      (svc.laborPrice === "0,00" || !svc.laborPrice.trim());
+      parseCurrencyToCents(svc.laborPrice) === 0 &&
+      parseCurrencyToCents(svc.discount) === 0;
 
     if (isSingleBlankDefault) {
       continue;

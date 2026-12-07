@@ -32,25 +32,36 @@ pub fn list_clients_filtered_db(
     let archive_filter = if include_archived {
         ""
     } else {
-        "archived_at IS NULL AND "
+        "c.archived_at IS NULL AND "
     };
 
     let mut clients = Vec::new();
     if let Some(term) = trimmed_search {
-        let pattern = like_pattern(&term);
+        let mut bound: Vec<rusqlite::types::Value> = vec![like_pattern(&term).into()];
+        let digits: String = term.chars().filter(char::is_ascii_digit).collect();
+        let digits_clause = if digits.is_empty() {
+            String::new()
+        } else {
+            bound.push(like_pattern(&digits).into());
+            let digits_idx = bound.len();
+            format!(
+                " OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(c.phone, ' ', ''), '-', ''), '(', ''), ')', ''), '.', '') LIKE ?{digits_idx} ESCAPE '\\'
+                   OR REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(c.document, ''), '.', ''), '-', ''), '/', ''), ' ', '') LIKE ?{digits_idx} ESCAPE '\\'"
+            )
+        };
         let sql = format!(
-            "SELECT id, name, phone, document, email, notes, created_at, updated_at, archived_at
-             FROM clients
+            "SELECT c.id, c.name, c.phone, c.document, c.email, c.notes, c.created_at, c.updated_at, c.archived_at
+             FROM clients c
              WHERE {archive_filter}(
-                   name LIKE ?1 ESCAPE '\\'
-                   OR phone LIKE ?1 ESCAPE '\\'
-                   OR COALESCE(document, '') LIKE ?1 ESCAPE '\\'
-                   OR COALESCE(email, '') LIKE ?1 ESCAPE '\\'
+                   c.name LIKE ?1 ESCAPE '\\'
+                   OR c.phone LIKE ?1 ESCAPE '\\'
+                   OR COALESCE(c.document, '') LIKE ?1 ESCAPE '\\'
+                   OR COALESCE(c.email, '') LIKE ?1 ESCAPE '\\'{digits_clause}
                )
-             ORDER BY (archived_at IS NOT NULL) ASC, name COLLATE NOCASE ASC, id ASC"
+             ORDER BY (c.archived_at IS NOT NULL) ASC, c.name COLLATE NOCASE ASC, c.id ASC"
         );
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map([pattern], row_to_client)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(bound.iter()), row_to_client)?;
         for row in rows {
             clients.push(row?);
         }
@@ -58,12 +69,12 @@ pub fn list_clients_filtered_db(
         let where_clause = if include_archived {
             ""
         } else {
-            "WHERE archived_at IS NULL "
+            "WHERE c.archived_at IS NULL "
         };
         let sql = format!(
-            "SELECT id, name, phone, document, email, notes, created_at, updated_at, archived_at
-             FROM clients
-             {where_clause}ORDER BY (archived_at IS NOT NULL) ASC, name COLLATE NOCASE ASC, id ASC"
+            "SELECT c.id, c.name, c.phone, c.document, c.email, c.notes, c.created_at, c.updated_at, c.archived_at
+             FROM clients c
+             {where_clause}ORDER BY (c.archived_at IS NOT NULL) ASC, c.name COLLATE NOCASE ASC, c.id ASC"
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map([], row_to_client)?;
@@ -405,6 +416,74 @@ mod tests {
         assert_eq!(restored.id, c2.id);
         assert!(restored.archived_at.is_none());
         assert_eq!(list_clients_db(&conn, None)?.len(), 2);
+
+        Ok(())
+    }
+
+    #[test]
+    fn search_clients_matches_unformatted_cpf_cnpj_and_phone() -> AppResult<()> {
+        let conn = open_in_memory_db()?;
+
+        let cpf_client = create_client_db(
+            &conn,
+            ClientInput {
+                name: "Maria CPF".to_string(),
+                phone: Some("(11) 98765-4321".to_string()),
+                document: Some("123.456.789-01".to_string()),
+                email: None,
+                notes: None,
+            },
+        )?;
+        let cnpj_client = create_client_db(
+            &conn,
+            ClientInput {
+                name: "Auto Center CNPJ".to_string(),
+                phone: Some("(21) 3344-5566".to_string()),
+                document: Some("12.345.678/0001-99".to_string()),
+                email: None,
+                notes: None,
+            },
+        )?;
+        let raw_client = create_client_db(
+            &conn,
+            ClientInput {
+                name: "Pedro Sem Mascara".to_string(),
+                phone: Some("31999998888".to_string()),
+                document: Some("55566677788".to_string()),
+                email: None,
+                notes: None,
+            },
+        )?;
+
+        let by_cpf = list_clients_filtered_db(&conn, Some("12345678901".to_string()), false)?;
+        assert_eq!(by_cpf.len(), 1);
+        assert_eq!(by_cpf[0].id, cpf_client.id);
+
+        let by_cnpj = list_clients_filtered_db(&conn, Some("12345678000199".to_string()), false)?;
+        assert_eq!(by_cnpj.len(), 1);
+        assert_eq!(by_cnpj[0].id, cnpj_client.id);
+
+        let by_mobile = list_clients_filtered_db(&conn, Some("11987654321".to_string()), false)?;
+        assert_eq!(by_mobile.len(), 1);
+        assert_eq!(by_mobile[0].id, cpf_client.id);
+
+        let by_partial_phone =
+            list_clients_filtered_db(&conn, Some("987654321".to_string()), false)?;
+        assert_eq!(by_partial_phone.len(), 1);
+        assert_eq!(by_partial_phone[0].id, cpf_client.id);
+
+        let by_landline = list_clients_filtered_db(&conn, Some("2133445566".to_string()), false)?;
+        assert_eq!(by_landline.len(), 1);
+        assert_eq!(by_landline[0].id, cnpj_client.id);
+
+        let by_formatted_cpf = list_clients_filtered_db(&conn, Some("555.666".to_string()), false)?;
+        assert_eq!(by_formatted_cpf.len(), 1);
+        assert_eq!(by_formatted_cpf[0].id, raw_client.id);
+
+        let by_formatted_phone =
+            list_clients_filtered_db(&conn, Some("(31) 99999".to_string()), false)?;
+        assert_eq!(by_formatted_phone.len(), 1);
+        assert_eq!(by_formatted_phone[0].id, raw_client.id);
 
         Ok(())
     }

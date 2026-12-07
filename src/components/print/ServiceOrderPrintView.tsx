@@ -1,6 +1,12 @@
-import type { ServiceOrderDetail } from "../../types/serviceOrder";
+import type { ServiceOrderDetail, ServiceOrderItem } from "../../types/serviceOrder";
 import type { WorkshopSettings } from "../../types/settings";
-import { formatDate, formatDateTime, formatPlate } from "../../utils/format";
+import {
+  formatCpfCnpj,
+  formatDate,
+  formatDateTime,
+  formatPhone,
+  formatPlate,
+} from "../../utils/format";
 import { computeLineNetCents, formatCurrencyCents } from "../../utils/money";
 import { groupOrderItems } from "../serviceOrders/serviceOrderDraft";
 import { STATUS_LABELS } from "../ui/Badge";
@@ -8,44 +14,83 @@ import { STATUS_LABELS } from "../ui/Badge";
 export interface ServiceOrderPrintViewProps {
   detail: ServiceOrderDetail;
   workshop: WorkshopSettings;
+  headingLevel?: "h1" | "h2";
 }
 
-const DEFAULT_LEGAL_NAME = "Oficina Mecânica (Razão Social não configurada)";
+const DEFAULT_WORKSHOP_NAME = "Oficina Mecânica";
 
-export function ServiceOrderPrintView({ detail, workshop }: ServiceOrderPrintViewProps) {
+export function ServiceOrderPrintView({
+  detail,
+  workshop,
+  headingLevel = "h1",
+}: ServiceOrderPrintViewProps) {
   const { order, vehicle, client, items, totals } = detail;
-  const legalName = workshop.legalName.trim() || DEFAULT_LEGAL_NAME;
+
+  const trimmedLegalName = workshop.legalName.trim();
+  const trimmedTradeName = workshop.tradeName?.trim() ?? "";
+  const primaryWorkshopName = trimmedTradeName || trimmedLegalName || DEFAULT_WORKSHOP_NAME;
+  const secondaryLegalName =
+    trimmedTradeName && trimmedLegalName && trimmedTradeName !== trimmedLegalName
+      ? trimmedLegalName
+      : null;
+
+  const formattedWorkshopCnpj = formatCpfCnpj(workshop.cnpj);
+  const formattedWorkshopPhone = formatPhone(workshop.phone);
+  const workshopEmail = workshop.email?.trim() ?? "";
+  const workshopAddress = workshop.address.trim();
+
+  const formattedClientPhone = formatPhone(client.phone);
+  const formattedClientDocument = formatCpfCnpj(client.document);
+  const clientEmail = client.email?.trim() ?? "";
+
+  const HeadingTag = headingLevel;
+  const SectionHeadingTag = headingLevel === "h1" ? "h2" : "h3";
   const { serviceGroups, standaloneParts } = groupOrderItems(items);
 
   return (
-    <article className="print-sheet rounded-lg border border-slate-300 bg-white p-6 text-slate-900 shadow-xs">
+    <article className="print-sheet rounded-lg border border-slate-300 bg-white p-6 text-slate-900 shadow-xs print:text-black">
+      {order.status === "canceled" ? (
+        <div
+          role="note"
+          className="print-avoid-break print-exact mb-4 border-2 border-slate-900 bg-slate-100 px-4 py-2 text-center text-xs font-bold uppercase tracking-wider text-slate-950 print:border-black print:bg-slate-200 print:text-black"
+        >
+          DOCUMENTO CANCELADO — SEM VALOR OPERACIONAL
+        </div>
+      ) : null}
+
       {/* 1. Workshop Header */}
-      <header className="flex flex-col justify-between gap-4 border-b-2 border-slate-800 pb-4 sm:flex-row sm:items-start">
-        <div className="space-y-1">
-          <h1 className="text-xl font-bold tracking-tight text-slate-900">{legalName}</h1>
-          {workshop.tradeName?.trim() ? (
-            <p className="text-sm font-medium text-slate-700">{workshop.tradeName.trim()}</p>
+      <header className="print-avoid-break flex flex-col justify-between gap-4 border-b-2 border-slate-800 pb-4 sm:flex-row sm:items-start print:flex-row print:items-start print:border-black">
+        <div className="min-w-0 space-y-1">
+          <HeadingTag className="break-words text-xl font-bold tracking-tight text-slate-900 print:text-black">
+            {primaryWorkshopName}
+          </HeadingTag>
+          {secondaryLegalName ? (
+            <p className="break-words text-sm font-medium text-slate-700 print:text-slate-800">
+              {secondaryLegalName}
+            </p>
           ) : null}
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
-            {workshop.cnpj.trim() ? <span>CNPJ: {workshop.cnpj.trim()}</span> : null}
-            {workshop.phone.trim() ? <span>Tel: {workshop.phone.trim()}</span> : null}
-            {workshop.email?.trim() ? <span>E-mail: {workshop.email.trim()}</span> : null}
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 print:text-slate-800">
+            {formattedWorkshopCnpj ? <span>CNPJ: {formattedWorkshopCnpj}</span> : null}
+            {formattedWorkshopPhone ? <span>Tel: {formattedWorkshopPhone}</span> : null}
+            {workshopEmail ? <span>E-mail: {workshopEmail}</span> : null}
           </div>
-          {workshop.address.trim() ? (
-            <p className="text-xs text-slate-600">{workshop.address.trim()}</p>
+          {workshopAddress ? (
+            <p className="break-words text-xs text-slate-600 print:text-slate-800">
+              {workshopAddress}
+            </p>
           ) : null}
         </div>
 
         {/* 2. OS Metadata */}
-        <div className="shrink-0 rounded-md border border-slate-300 bg-slate-50 px-4 py-2.5 text-left sm:text-right">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+        <div className="print-exact shrink-0 rounded-md border border-slate-300 bg-slate-50 px-4 py-2.5 text-left sm:text-right print:border-slate-500 print:bg-slate-50 print:text-right">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-600 print:text-slate-800">
             Ordem de Serviço
           </p>
-          <p className="text-lg font-bold text-slate-900">OS #{order.id}</p>
-          <p className="mt-1 text-xs font-medium text-slate-700">
+          <p className="text-lg font-bold text-slate-900 print:text-black">OS #{order.id}</p>
+          <p className="mt-1 text-xs font-medium text-slate-700 print:text-slate-800">
             Status: <span className="font-semibold">{STATUS_LABELS[order.status]}</span>
           </p>
-          <div className="mt-1.5 space-y-0.5 text-[11px] text-slate-600">
+          <div className="mt-1.5 space-y-0.5 text-[11px] text-slate-600 print:text-slate-800">
             <p>Abertura: {formatDateTime(order.openedAt)}</p>
             {order.dueAt ? <p>Previsão: {formatDate(order.dueAt)}</p> : null}
             {order.completedAt ? <p>Conclusão: {formatDateTime(order.completedAt)}</p> : null}
@@ -54,24 +99,30 @@ export function ServiceOrderPrintView({ detail, workshop }: ServiceOrderPrintVie
       </header>
 
       {/* 3. Client & Vehicle Block */}
-      <section className="mt-4 grid grid-cols-1 gap-4 rounded-md border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2">
-        <div className="space-y-1">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Cliente</h2>
-          <p className="text-sm font-semibold text-slate-900">{client.name}</p>
-          <div className="space-y-0.5 text-xs text-slate-600">
-            {client.phone ? <p>Telefone: {client.phone}</p> : null}
-            {client.document ? <p>CPF/CNPJ: {client.document}</p> : null}
-            {client.email ? <p>E-mail: {client.email}</p> : null}
+      <section className="print-avoid-break print-exact mt-4 grid grid-cols-1 gap-4 rounded-md border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2 print:grid-cols-2 print:border-slate-500 print:bg-slate-50">
+        <div className="min-w-0 space-y-1">
+          <SectionHeadingTag className="text-xs font-semibold uppercase tracking-wider text-slate-600 print:text-slate-800">
+            Cliente
+          </SectionHeadingTag>
+          <p className="break-words text-sm font-semibold text-slate-900 print:text-black">
+            {client.name}
+          </p>
+          <div className="space-y-0.5 text-xs text-slate-600 print:text-slate-800">
+            {formattedClientPhone ? <p>Telefone: {formattedClientPhone}</p> : null}
+            {formattedClientDocument ? <p>CPF/CNPJ: {formattedClientDocument}</p> : null}
+            {clientEmail ? <p className="break-words">E-mail: {clientEmail}</p> : null}
           </div>
         </div>
 
-        <div className="space-y-1">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Veículo</h2>
-          <p className="text-sm font-semibold text-slate-900">
+        <div className="min-w-0 space-y-1">
+          <SectionHeadingTag className="text-xs font-semibold uppercase tracking-wider text-slate-600 print:text-slate-800">
+            Veículo
+          </SectionHeadingTag>
+          <p className="break-words text-sm font-semibold text-slate-900 print:text-black">
             {vehicle.brand} {vehicle.model} —{" "}
             <span className="font-mono">{formatPlate(vehicle.plate)}</span>
           </p>
-          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-600">
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-600 print:text-slate-800">
             {vehicle.year ? <span>Ano: {vehicle.year}</span> : null}
             {vehicle.color ? <span>Cor: {vehicle.color}</span> : null}
             {vehicle.mileage !== null && vehicle.mileage !== undefined ? (
@@ -83,50 +134,90 @@ export function ServiceOrderPrintView({ detail, workshop }: ServiceOrderPrintVie
 
       {/* 4. Description & Diagnosis */}
       <section className="mt-4 space-y-2.5 text-xs">
-        <div className="rounded-md border border-slate-200 p-3">
-          <h2 className="font-semibold uppercase tracking-wider text-slate-500">
+        <div className="print-avoid-break rounded-md border border-slate-200 p-3 print:border-slate-500">
+          <SectionHeadingTag className="font-semibold uppercase tracking-wider text-slate-600 print:text-slate-800">
             Descrição / Solicitação
-          </h2>
-          <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">{order.description}</p>
+          </SectionHeadingTag>
+          <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800 print:text-black">
+            {order.description}
+          </p>
         </div>
 
         {order.diagnosis ? (
-          <div className="rounded-md border border-slate-200 p-3">
-            <h2 className="font-semibold uppercase tracking-wider text-slate-500">Diagnóstico</h2>
-            <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">{order.diagnosis}</p>
+          <div className="print-avoid-break rounded-md border border-slate-200 p-3 print:border-slate-500">
+            <SectionHeadingTag className="font-semibold uppercase tracking-wider text-slate-600 print:text-slate-800">
+              Diagnóstico
+            </SectionHeadingTag>
+            <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-800 print:text-black">
+              {order.diagnosis}
+            </p>
           </div>
         ) : null}
       </section>
 
       {/* 5. Items Table */}
       <section className="mt-4">
-        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+        <SectionHeadingTag className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-600 print:text-slate-800">
           Serviços e Peças
-        </h2>
-        <div className="overflow-x-auto rounded-md border border-slate-200">
+        </SectionHeadingTag>
+        <div className="overflow-x-auto rounded-md border border-slate-200 print:overflow-visible print:border-slate-500">
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="bg-slate-100 text-slate-700">
-              <tr>
-                <th className="border-b border-slate-200 px-3 py-2 font-semibold">Tipo</th>
-                <th className="border-b border-slate-200 px-3 py-2 font-semibold">Descrição</th>
-                <th className="border-b border-slate-200 px-3 py-2 text-right font-semibold">
+            <caption className="sr-only">Serviços e peças da Ordem de Serviço #{order.id}</caption>
+            <colgroup>
+              <col className="w-[10%]" />
+              <col className="w-[40%]" />
+              <col className="w-[8%]" />
+              <col className="w-[14%]" />
+              <col className="w-[13%]" />
+              <col className="w-[15%]" />
+            </colgroup>
+            <thead className="print-exact bg-slate-100 text-slate-800 print:bg-slate-200 print:text-black">
+              <tr className="print-avoid-break">
+                <th
+                  scope="col"
+                  className="whitespace-nowrap border-b border-slate-300 px-3 py-2 font-semibold print:border-slate-800"
+                >
+                  Tipo
+                </th>
+                <th
+                  scope="col"
+                  className="border-b border-slate-300 px-3 py-2 font-semibold print:border-slate-800"
+                >
+                  Descrição
+                </th>
+                <th
+                  scope="col"
+                  className="whitespace-nowrap border-b border-slate-300 px-3 py-2 text-right font-semibold print:border-slate-800"
+                >
                   Qtd
                 </th>
-                <th className="border-b border-slate-200 px-3 py-2 text-right font-semibold">
+                <th
+                  scope="col"
+                  className="whitespace-nowrap border-b border-slate-300 px-3 py-2 text-right font-semibold print:border-slate-800"
+                >
                   Valor Unit.
                 </th>
-                <th className="border-b border-slate-200 px-3 py-2 text-right font-semibold">
+                <th
+                  scope="col"
+                  className="whitespace-nowrap border-b border-slate-300 px-3 py-2 text-right font-semibold print:border-slate-800"
+                >
                   Desconto
                 </th>
-                <th className="border-b border-slate-200 px-3 py-2 text-right font-semibold">
+                <th
+                  scope="col"
+                  className="whitespace-nowrap border-b border-slate-300 px-3 py-2 text-right font-semibold print:border-slate-800"
+                >
                   Subtotal Líquido
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200">
+            <tbody className="divide-y divide-slate-200 print:divide-slate-400">
               {items.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-3 py-4 text-center text-slate-500">
+                <tr className="print-avoid-break">
+                  <td
+                    colSpan={6}
+                    className="px-3 py-4 text-center text-slate-500 print:text-slate-800"
+                  >
                     Nenhum item registrado nesta Ordem de Serviço.
                   </td>
                 </tr>
@@ -143,31 +234,24 @@ export function ServiceOrderPrintView({ detail, workshop }: ServiceOrderPrintVie
                   {standaloneParts.length > 0 ? (
                     <>
                       {serviceGroups.length > 0 ? (
-                        <tr className="bg-slate-50/40">
+                        <tr className="print-avoid-break print-exact bg-slate-50/40 print:bg-slate-100">
                           <td
                             colSpan={6}
-                            className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+                            className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600 print:text-slate-800"
                           >
                             Peças avulsas
                           </td>
                         </tr>
                       ) : null}
                       {standaloneParts.map((part) => (
-                        <tr key={part.id}>
-                          <td className="px-3 py-2 font-medium text-slate-700">Peça</td>
-                          <td className="px-3 py-2 text-slate-900">
+                        <tr key={part.id} className="print-avoid-break">
+                          <td className="whitespace-nowrap px-3 py-2 font-medium text-slate-700 print:text-slate-800">
+                            Peça
+                          </td>
+                          <td className="break-words px-3 py-2 text-slate-900 print:text-black">
                             <span>{part.description}</span>
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums">{part.quantity}</td>
-                          <td className="px-3 py-2 text-right tabular-nums">
-                            {formatCurrencyCents(part.unitPriceCents)}
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums text-slate-600">
-                            {formatCurrencyCents(part.discountCents)}
-                          </td>
-                          <td className="px-3 py-2 text-right font-medium tabular-nums text-slate-900">
-                            {formatCurrencyCents(computeLineNetCents(part))}
-                          </td>
+                          <PrintItemNumericCells item={part} />
                         </tr>
                       ))}
                     </>
@@ -180,52 +264,88 @@ export function ServiceOrderPrintView({ detail, workshop }: ServiceOrderPrintVie
       </section>
 
       {/* 6. Financial Summary */}
-      <section className="mt-4 flex justify-end">
-        <dl className="w-full max-w-xs space-y-1.5 rounded-md border border-slate-200 bg-slate-50 p-3.5 text-xs">
-          <div className="flex items-center justify-between text-slate-600">
+      <section className="print-avoid-break mt-4 flex justify-end">
+        <dl className="print-exact w-full max-w-xs space-y-1.5 rounded-md border border-slate-200 bg-slate-50 p-3.5 text-xs print:border-slate-500 print:bg-slate-50">
+          <div className="flex items-center justify-between text-slate-700 print:text-slate-800">
+            <dt>Serviços (Mão de obra)</dt>
+            <dd className="font-medium tabular-nums">
+              {formatCurrencyCents(totals.servicesTotalCents)}
+            </dd>
+          </div>
+          <div className="flex items-center justify-between text-slate-700 print:text-slate-800">
+            <dt>Peças</dt>
+            <dd className="font-medium tabular-nums">
+              {formatCurrencyCents(totals.partsTotalCents)}
+            </dd>
+          </div>
+          <div className="flex items-center justify-between border-t border-slate-200 pt-1.5 text-slate-700 print:border-slate-400 print:text-slate-800">
             <dt>Bruto dos itens</dt>
-            <dd className="tabular-nums font-medium">
+            <dd className="font-medium tabular-nums">
               {formatCurrencyCents(totals.grossItemsCents)}
             </dd>
           </div>
-          <div className="flex items-center justify-between text-slate-600">
-            <dt>Descontos nos itens</dt>
-            <dd className="tabular-nums font-medium">
-              - {formatCurrencyCents(totals.itemsDiscountCents)}
-            </dd>
-          </div>
-          <div className="flex items-center justify-between text-slate-700">
+          {totals.itemsDiscountCents > 0 ? (
+            <div className="flex items-center justify-between text-slate-700 print:text-slate-800">
+              <dt>Descontos nos itens</dt>
+              <dd className="font-medium tabular-nums">
+                - {formatCurrencyCents(totals.itemsDiscountCents)}
+              </dd>
+            </div>
+          ) : null}
+          <div className="flex items-center justify-between text-slate-800 print:text-black">
             <dt>Subtotal dos itens</dt>
-            <dd className="tabular-nums font-medium">
+            <dd className="font-medium tabular-nums">
               {formatCurrencyCents(totals.itemsSubtotalCents)}
             </dd>
           </div>
-          <div className="flex items-center justify-between text-slate-600">
-            <dt>Desconto da OS</dt>
-            <dd className="tabular-nums font-medium">
-              - {formatCurrencyCents(order.discountCents)}
-            </dd>
-          </div>
-          <div className="flex items-center justify-between border-t border-slate-300 pt-2 text-sm font-bold text-slate-900">
+          {totals.orderDiscountCents > 0 ? (
+            <div className="flex items-center justify-between text-slate-700 print:text-slate-800">
+              <dt>Desconto da OS</dt>
+              <dd className="font-medium tabular-nums">
+                - {formatCurrencyCents(totals.orderDiscountCents)}
+              </dd>
+            </div>
+          ) : null}
+          <div className="flex items-center justify-between border-t border-slate-300 pt-2 text-sm font-bold text-slate-900 print:border-slate-800 print:text-black">
             <dt>Total Geral</dt>
             <dd className="tabular-nums">{formatCurrencyCents(totals.totalCents)}</dd>
           </div>
         </dl>
       </section>
 
-      {/* 7. Footer Notes */}
-      <footer className="mt-5 border-t border-slate-200 pt-3">
+      {/* 7. Footer Notes & Signatures */}
+      <footer className="mt-5 border-t border-slate-200 pt-3 print:border-slate-500">
         {order.footerNotes?.trim() ? (
-          <div className="mb-4 rounded-md border border-slate-200 bg-slate-50/50 p-3">
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          <div className="print-avoid-break print-exact mb-4 rounded-md border border-slate-200 bg-slate-50/50 p-3 print:border-slate-500 print:bg-slate-50">
+            <SectionHeadingTag className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 print:text-slate-800">
               Observações
-            </h2>
-            <p className="mt-1 whitespace-pre-wrap text-xs text-slate-700">{order.footerNotes}</p>
+            </SectionHeadingTag>
+            <p className="mt-1 whitespace-pre-wrap break-words text-xs text-slate-700 print:text-black">
+              {order.footerNotes}
+            </p>
           </div>
         ) : null}
-        <div className="mt-6 grid grid-cols-2 gap-8 pt-4 text-center text-[11px] text-slate-500">
-          <div className="border-t border-slate-300 pt-1">Assinatura do Responsável</div>
-          <div className="border-t border-slate-300 pt-1">Assinatura do Cliente</div>
+
+        <div className="print-avoid-break mt-10 pt-10">
+          <div className="grid grid-cols-2 gap-8 text-center text-[11px] text-slate-700 print:grid-cols-2 print:text-black">
+            <div className="border-t border-slate-500 pt-1.5 print:border-slate-800">
+              <p className="font-semibold">Assinatura do Responsável</p>
+              <p className="mt-0.5 break-words text-[10px] text-slate-600 print:text-slate-800">
+                Responsável: {primaryWorkshopName}
+              </p>
+            </div>
+            <div className="border-t border-slate-500 pt-1.5 print:border-slate-800">
+              <p className="font-semibold">Assinatura do Cliente</p>
+              <p className="mt-0.5 break-words text-[10px] text-slate-600 print:text-slate-800">
+                {formattedClientDocument
+                  ? `Cliente: ${client.name} — CPF/CNPJ: ${formattedClientDocument}`
+                  : `Cliente: ${client.name}`}
+              </p>
+            </div>
+          </div>
+          <p className="mt-6 text-right text-xs text-slate-700 print:text-black">
+            Data: ____/____/______
+          </p>
         </div>
       </footer>
     </article>
@@ -234,53 +354,61 @@ export function ServiceOrderPrintView({ detail, workshop }: ServiceOrderPrintVie
 
 interface PrintServiceGroupRowsProps {
   index: number;
-  service: ServiceOrderDetail["items"][number];
-  parts: ServiceOrderDetail["items"];
+  service: ServiceOrderItem;
+  parts: ServiceOrderItem[];
 }
 
 function PrintServiceGroupRows({ index, service, parts }: PrintServiceGroupRowsProps) {
   return (
     <>
-      <tr className="bg-slate-50/70">
-        <td className="px-3 py-2 font-medium text-slate-700">Serviço</td>
-        <td className="px-3 py-2 text-slate-900">
-          <span className="mr-1.5 font-mono text-slate-500">{index}.</span>
-          <span className="font-semibold text-slate-900">{service.description}</span>
+      <tr className="print-avoid-break print-exact bg-slate-50/70 print:bg-slate-100">
+        <td className="whitespace-nowrap px-3 py-2 font-medium text-slate-700 print:text-slate-800">
+          Serviço
         </td>
-        <td className="px-3 py-2 text-right tabular-nums">{service.quantity}</td>
-        <td className="px-3 py-2 text-right tabular-nums">
-          {formatCurrencyCents(service.unitPriceCents)}
+        <td className="break-words px-3 py-2 text-slate-900 print:text-black">
+          <span className="mr-1.5 font-mono text-slate-500 print:text-slate-800">{index}.</span>
+          <span className="font-semibold text-slate-900 print:text-black">
+            {service.description}
+          </span>
         </td>
-        <td className="px-3 py-2 text-right tabular-nums text-slate-600">
-          {formatCurrencyCents(service.discountCents)}
-        </td>
-        <td className="px-3 py-2 text-right font-medium tabular-nums text-slate-900">
-          {formatCurrencyCents(computeLineNetCents(service))}
-        </td>
+        <PrintItemNumericCells item={service} />
       </tr>
       {parts.map((part) => (
-        <tr key={part.id}>
-          <td className="px-3 py-2 font-medium text-slate-600">Peça</td>
-          <td className="px-3 py-2 text-slate-700">
-            <span className="inline-flex items-center gap-1.5 pl-4">
-              <span aria-hidden="true" className="text-slate-400">
+        <tr key={part.id} className="print-avoid-break">
+          <td className="whitespace-nowrap px-3 py-2 font-medium text-slate-600 print:text-slate-800">
+            Peça
+          </td>
+          <td className="px-3 py-2 text-slate-800 print:text-black">
+            <span className="inline-flex items-start gap-1.5 pl-4">
+              <span aria-hidden="true" className="shrink-0 text-slate-500 print:text-slate-800">
                 ↳
               </span>
-              <span>{part.description}</span>
+              <span className="sr-only">Peça vinculada ao serviço {service.description}: </span>
+              <span className="break-words">{part.description}</span>
             </span>
           </td>
-          <td className="px-3 py-2 text-right tabular-nums">{part.quantity}</td>
-          <td className="px-3 py-2 text-right tabular-nums">
-            {formatCurrencyCents(part.unitPriceCents)}
-          </td>
-          <td className="px-3 py-2 text-right tabular-nums text-slate-600">
-            {formatCurrencyCents(part.discountCents)}
-          </td>
-          <td className="px-3 py-2 text-right font-medium tabular-nums text-slate-900">
-            {formatCurrencyCents(computeLineNetCents(part))}
-          </td>
+          <PrintItemNumericCells item={part} />
         </tr>
       ))}
+    </>
+  );
+}
+
+function PrintItemNumericCells({ item }: { item: ServiceOrderItem }) {
+  return (
+    <>
+      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums print:text-black">
+        {item.quantity.toLocaleString("pt-BR")}
+      </td>
+      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums print:text-black">
+        {formatCurrencyCents(item.unitPriceCents)}
+      </td>
+      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-600 print:text-slate-800">
+        {formatCurrencyCents(item.discountCents)}
+      </td>
+      <td className="whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums text-slate-900 print:text-black">
+        {formatCurrencyCents(computeLineNetCents(item))}
+      </td>
     </>
   );
 }

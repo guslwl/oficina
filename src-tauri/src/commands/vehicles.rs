@@ -72,10 +72,23 @@ pub fn list_vehicles_filtered_db(
     if let Some(term) = trimmed_search {
         bound.push(like_pattern(&term).into());
         let idx = bound.len();
+        let compact_term: String = term
+            .chars()
+            .filter(|c| *c != '-' && !c.is_whitespace())
+            .collect();
+        let compact_plate_clause = if compact_term.is_empty() {
+            String::new()
+        } else {
+            bound.push(like_pattern(&compact_term).into());
+            let compact_idx = bound.len();
+            format!(
+                " OR REPLACE(REPLACE(v.plate, '-', ''), ' ', '') LIKE ?{compact_idx} ESCAPE '\\'"
+            )
+        };
         let _ = write!(
             sql,
             " AND (
-                v.plate LIKE ?{idx} ESCAPE '\\'
+                v.plate LIKE ?{idx} ESCAPE '\\'{compact_plate_clause}
                 OR v.brand LIKE ?{idx} ESCAPE '\\'
                 OR v.model LIKE ?{idx} ESCAPE '\\'
                 OR c.name LIKE ?{idx} ESCAPE '\\'
@@ -481,6 +494,69 @@ mod tests {
             panic!("expected NOT_FOUND when unarchiving missing vehicle");
         };
         assert_eq!(not_found_missing.payload().code, "NOT_FOUND");
+
+        Ok(())
+    }
+
+    #[test]
+    fn search_vehicles_matches_hyphenated_and_partial_plate() -> AppResult<()> {
+        let conn = open_in_memory_db()?;
+        let client = create_client_db(
+            &conn,
+            ClientInput {
+                name: "Lucas".to_string(),
+                phone: None,
+                document: None,
+                email: None,
+                notes: None,
+            },
+        )?;
+
+        let legacy = create_vehicle_db(
+            &conn,
+            VehicleInput {
+                client_id: client.id,
+                plate: "ABC-1234".to_string(),
+                brand: "Volkswagen".to_string(),
+                model: "Gol".to_string(),
+                year: Some(2019),
+                color: None,
+                mileage: None,
+                notes: None,
+            },
+        )?;
+        let mercosul = create_vehicle_db(
+            &conn,
+            VehicleInput {
+                client_id: client.id,
+                plate: "XYZ9K88".to_string(),
+                brand: "Hyundai".to_string(),
+                model: "HB20".to_string(),
+                year: Some(2022),
+                color: None,
+                mileage: None,
+                notes: None,
+            },
+        )?;
+
+        let full_hyphen =
+            list_vehicles_filtered_db(&conn, None, Some("ABC-1234".to_string()), false)?;
+        assert_eq!(full_hyphen.len(), 1);
+        assert_eq!(full_hyphen[0].vehicle.id, legacy.id);
+
+        let partial_hyphen =
+            list_vehicles_filtered_db(&conn, None, Some("abc-1".to_string()), false)?;
+        assert_eq!(partial_hyphen.len(), 1);
+        assert_eq!(partial_hyphen[0].vehicle.id, legacy.id);
+
+        let partial_mercosul =
+            list_vehicles_filtered_db(&conn, None, Some("XYZ-9K".to_string()), false)?;
+        assert_eq!(partial_mercosul.len(), 1);
+        assert_eq!(partial_mercosul[0].vehicle.id, mercosul.id);
+
+        // Hyphen-only search should not act as wildcard matching all vehicles
+        let hyphens_only = list_vehicles_filtered_db(&conn, None, Some("---".to_string()), false)?;
+        assert_eq!(hyphens_only.len(), 0);
 
         Ok(())
     }

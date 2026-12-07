@@ -192,7 +192,7 @@ describe("Challenger Probes: Print/PDF, Modal, and Form Error Contracts", () => 
   it("renders unconfigured workshop fallback and hides blank contact fields", () => {
     render(<ServiceOrderPrintView detail={makeDetail()} workshop={UNCONFIGURED_WORKSHOP} />);
 
-    expect(screen.getByText("Oficina Mecânica (Razão Social não configurada)")).toBeInTheDocument();
+    expect(screen.getByText("Oficina Mecânica")).toBeInTheDocument();
     expect(screen.queryByText(/CNPJ:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Tel:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/E-mail:/)).not.toBeInTheDocument();
@@ -292,9 +292,7 @@ describe("Challenger Probes: Print/PDF, Modal, and Form Error Contracts", () => 
 
     if (printRoot) {
       const scoped = within(printRoot as HTMLElement);
-      expect(
-        scoped.getByText("Oficina Mecânica (Razão Social não configurada)"),
-      ).toBeInTheDocument();
+      expect(scoped.getByText("Oficina Mecânica")).toBeInTheDocument();
       expect(scoped.getByText("Item de manutenção #1 — verificação detalhada")).toBeInTheDocument();
       expect(
         scoped.getByText("Item de manutenção #16 — verificação detalhada"),
@@ -326,9 +324,8 @@ describe("Challenger Probes: Print/PDF, Modal, and Form Error Contracts", () => 
     await user.keyboard("a");
     expect(onCloseOpen).not.toHaveBeenCalled();
 
-    // Backdrop click (first button with aria-label="Fechar")
-    const closeButtons = screen.getAllByRole("button", { name: "Fechar" });
-    await user.click(closeButtons[0]);
+    // Backdrop click (div with data-testid="modal-backdrop")
+    await user.click(screen.getByTestId("modal-backdrop"));
     expect(onCloseOpen).toHaveBeenCalledTimes(1);
 
     await user.keyboard("{Escape}");

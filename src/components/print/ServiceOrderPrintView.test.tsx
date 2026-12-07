@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ServiceOrderDetail } from "../../types/serviceOrder";
@@ -131,11 +131,16 @@ describe("ServiceOrderPrintView", () => {
     expect(screen.getByText(/-\s*R\$\s*15,00/)).toBeInTheDocument();
     expect(screen.getByText(/330,00/)).toBeInTheDocument();
 
-    // Footer notes
+    // Footer notes & signature block
     expect(screen.getByText("Garantia de 90 dias para mão de obra.")).toBeInTheDocument();
+    expect(screen.getByText("Responsável: Oficina Horizonte")).toBeInTheDocument();
+    expect(
+      screen.getByText("Cliente: Carlos Eduardo Souza — CPF/CNPJ: 123.456.789-00"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Data: ____/____/______")).toBeInTheDocument();
   });
 
-  it("displays fallback legalName when workshop legalName is blank", () => {
+  it("displays clean fallback workshop name when workshop legalName and tradeName are blank", () => {
     render(
       <ServiceOrderPrintView
         detail={SAMPLE_DETAIL}
@@ -143,29 +148,138 @@ describe("ServiceOrderPrintView", () => {
       />,
     );
 
-    expect(screen.getByText("Oficina Mecânica (Razão Social não configurada)")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Oficina Mecânica" })).toBeInTheDocument();
+    expect(screen.queryByText(/Razão Social não configurada/i)).not.toBeInTheDocument();
   });
 
-  it("triggers window.print from ServiceOrderPrintModal", async () => {
-    const user = userEvent.setup();
-    const printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
+  it("prioritizes tradeName as main heading and avoids duplicating identical legalName", () => {
+    const { rerender } = render(
+      <ServiceOrderPrintView detail={SAMPLE_DETAIL} workshop={SAMPLE_WORKSHOP} />,
+    );
 
-    render(
-      <ServiceOrderPrintModal
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Oficina Horizonte" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Auto Mecânica Horizonte Ltda")).toBeInTheDocument();
+
+    rerender(
+      <ServiceOrderPrintView
         detail={SAMPLE_DETAIL}
-        workshop={SAMPLE_WORKSHOP}
-        onClose={vi.fn()}
+        workshop={{
+          ...SAMPLE_WORKSHOP,
+          legalName: "Oficina Horizonte",
+          tradeName: "Oficina Horizonte",
+        }}
       />,
     );
 
-    const printBtn = screen.getByRole("button", { name: /Imprimir \/ Salvar PDF/i });
-    await user.click(printBtn);
-    expect(printSpy).toHaveBeenCalledTimes(1);
-
-    printSpy.mockRestore();
+    expect(screen.getAllByText("Oficina Horizonte")).toHaveLength(1);
   });
 
-  it("groups linked parts under their parent service and renders standalone parts separately", () => {
+  it("formats raw CPF/CNPJ and phone numbers for workshop and client", () => {
+    render(
+      <ServiceOrderPrintView
+        detail={{
+          ...SAMPLE_DETAIL,
+          client: {
+            ...SAMPLE_DETAIL.client,
+            document: "12345678900",
+            phone: "11988887777",
+          },
+        }}
+        workshop={{
+          ...SAMPLE_WORKSHOP,
+          cnpj: "12345678000190",
+          phone: "1133334444",
+        }}
+      />,
+    );
+
+    expect(screen.getByText("CNPJ: 12.345.678/0001-90")).toBeInTheDocument();
+    expect(screen.getByText("Tel: (11) 3333-4444")).toBeInTheDocument();
+    expect(screen.getByText("CPF/CNPJ: 123.456.789-00")).toBeInTheDocument();
+    expect(screen.getByText("Telefone: (11) 98888-7777")).toBeInTheDocument();
+    expect(
+      screen.getByText("Cliente: Carlos Eduardo Souza — CPF/CNPJ: 123.456.789-00"),
+    ).toBeInTheDocument();
+  });
+
+  it("renders high-contrast canceled document banner when order status is canceled", () => {
+    const { rerender } = render(
+      <ServiceOrderPrintView detail={SAMPLE_DETAIL} workshop={SAMPLE_WORKSHOP} />,
+    );
+    expect(
+      screen.queryByText("DOCUMENTO CANCELADO — SEM VALOR OPERACIONAL"),
+    ).not.toBeInTheDocument();
+
+    rerender(
+      <ServiceOrderPrintView
+        detail={{
+          ...SAMPLE_DETAIL,
+          order: { ...SAMPLE_DETAIL.order, status: "canceled" },
+        }}
+        workshop={SAMPLE_WORKSHOP}
+      />,
+    );
+    expect(screen.getByText("DOCUMENTO CANCELADO — SEM VALOR OPERACIONAL")).toBeInTheDocument();
+  });
+
+  it("displays labor and parts totals explicitly, uses totals.orderDiscountCents, and hides zero discounts", () => {
+    const { rerender } = render(
+      <ServiceOrderPrintView
+        detail={{
+          ...SAMPLE_DETAIL,
+          order: { ...SAMPLE_DETAIL.order, discountCents: 0 },
+          totals: {
+            grossItemsCents: 37000,
+            itemsDiscountCents: 2500,
+            itemsSubtotalCents: 34500,
+            orderDiscountCents: 1500,
+            totalCents: 33000,
+            servicesTotalCents: 16000,
+            partsTotalCents: 18500,
+          },
+        }}
+        workshop={SAMPLE_WORKSHOP}
+      />,
+    );
+
+    const summary = screen.getByText("Total Geral").closest("dl");
+    expect(summary).not.toBeNull();
+    if (summary) {
+      const scoped = within(summary);
+      expect(scoped.getByText("Serviços (Mão de obra)")).toBeInTheDocument();
+      expect(scoped.getByText(/160,00/)).toBeInTheDocument();
+      expect(scoped.getByText("Peças")).toBeInTheDocument();
+      expect(scoped.getByText(/185,00/)).toBeInTheDocument();
+      expect(scoped.getByText("Desconto da OS")).toBeInTheDocument();
+      expect(scoped.getByText(/-\s*R\$\s*15,00/)).toBeInTheDocument();
+    }
+
+    rerender(
+      <ServiceOrderPrintView
+        detail={{
+          ...SAMPLE_DETAIL,
+          order: { ...SAMPLE_DETAIL.order, discountCents: 9999 },
+          totals: {
+            grossItemsCents: 37000,
+            itemsDiscountCents: 0,
+            itemsSubtotalCents: 37000,
+            orderDiscountCents: 0,
+            totalCents: 37000,
+            servicesTotalCents: 18000,
+            partsTotalCents: 19000,
+          },
+        }}
+        workshop={SAMPLE_WORKSHOP}
+      />,
+    );
+
+    expect(screen.queryByText("Descontos nos itens")).not.toBeInTheDocument();
+    expect(screen.queryByText("Desconto da OS")).not.toBeInTheDocument();
+  });
+
+  it("groups linked parts under their parent service with accessible table structure and standalone parts separately", () => {
     const groupedDetail: ServiceOrderDetail = {
       ...SAMPLE_DETAIL,
       items: [
@@ -204,10 +318,129 @@ describe("ServiceOrderPrintView", () => {
 
     render(<ServiceOrderPrintView detail={groupedDetail} workshop={SAMPLE_WORKSHOP} />);
 
+    const table = screen.getByRole("table", {
+      name: "Serviços e peças da Ordem de Serviço #42",
+    });
+    expect(table).toBeInTheDocument();
+    for (const th of within(table).getAllByRole("columnheader")) {
+      expect(th).toHaveAttribute("scope", "col");
+    }
+
     expect(screen.getByText("1.")).toBeInTheDocument();
     expect(screen.getByText("Troca de óleo")).toBeInTheDocument();
     expect(screen.getByText("Filtro de óleo")).toBeInTheDocument();
+    expect(screen.getByText(/Peça vinculada ao serviço Troca de óleo:/)).toBeInTheDocument();
     expect(screen.getByText("Peças avulsas")).toBeInTheDocument();
     expect(screen.getByText("Palheta avulsa")).toBeInTheDocument();
+  });
+
+  it("triggers window.print from ServiceOrderPrintModal", async () => {
+    const user = userEvent.setup();
+    const printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
+
+    render(
+      <ServiceOrderPrintModal
+        detail={SAMPLE_DETAIL}
+        workshop={SAMPLE_WORKSHOP}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const printBtn = screen.getByRole("button", { name: /Imprimir \/ Salvar PDF/i });
+    await user.click(printBtn);
+    expect(printSpy).toHaveBeenCalledTimes(1);
+
+    printSpy.mockRestore();
+  });
+
+  it("shows unconfigured workshop banner in ServiceOrderPrintModal and invokes onOpenSettings", async () => {
+    const user = userEvent.setup();
+    const onOpenSettings = vi.fn();
+
+    render(
+      <ServiceOrderPrintModal
+        detail={SAMPLE_DETAIL}
+        workshop={{
+          ...SAMPLE_WORKSHOP,
+          legalName: "  ",
+          tradeName: null,
+          cnpj: "",
+          phone: "",
+          address: "",
+        }}
+        onClose={vi.fn()}
+        onOpenSettings={onOpenSettings}
+      />,
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveClass("no-print");
+    expect(alert).toHaveTextContent(/Razão Social, CNPJ, Telefone, Endereço/);
+    expect(screen.getByRole("heading", { level: 2, name: "Oficina Mecânica" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Configurar dados da oficina" }));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("updates document.title while modal is open and restores it on afterprint and close", async () => {
+    const user = userEvent.setup();
+    const printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
+    const originalTitle = document.title;
+    document.title = "Oficina — Sistema";
+
+    const { rerender } = render(
+      <ServiceOrderPrintModal
+        detail={SAMPLE_DETAIL}
+        workshop={SAMPLE_WORKSHOP}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(document.title).toBe("OS-42-ABC1D23");
+
+    act(() => {
+      window.dispatchEvent(new Event("beforeprint"));
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Preparando diálogo de impressão...");
+    expect(document.title).toBe("OS-42-ABC1D23");
+
+    act(() => {
+      window.dispatchEvent(new Event("afterprint"));
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("Diálogo de impressão concluído.");
+    expect(document.title).toBe("Oficina — Sistema");
+
+    // Clicking print again sets the OS title for the print job
+    await user.click(screen.getByRole("button", { name: /Imprimir \/ Salvar PDF/i }));
+    expect(document.title).toBe("OS-42-ABC1D23");
+
+    // Closing modal restores previous title
+    rerender(<ServiceOrderPrintModal detail={null} workshop={SAMPLE_WORKSHOP} onClose={vi.fn()} />);
+    expect(document.title).toBe("Oficina — Sistema");
+
+    document.title = originalTitle;
+    printSpy.mockRestore();
+  });
+
+  it("displays a friendly alert when window.print throws inside ServiceOrderPrintModal", async () => {
+    const user = userEvent.setup();
+    const printSpy = vi.spyOn(window, "print").mockImplementation(() => {
+      throw new Error("Print blocked");
+    });
+
+    render(
+      <ServiceOrderPrintModal
+        detail={SAMPLE_DETAIL}
+        workshop={SAMPLE_WORKSHOP}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Imprimir \/ Salvar PDF/i }));
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveClass("no-print");
+    expect(alert).toHaveTextContent(/Não foi possível abrir o diálogo de impressão/);
+
+    printSpy.mockRestore();
   });
 });

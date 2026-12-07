@@ -1,10 +1,16 @@
 import { X } from "lucide-react";
-import { type KeyboardEvent, useMemo, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createVehicle } from "../../api/vehicles";
 import type { Client } from "../../types/client";
 import { AppError } from "../../types/error";
 import type { VehicleWithClient } from "../../types/vehicle";
-import { formatPlate, isValidPlate, normalizePlate, toOptionalTrimmed } from "../../utils/format";
+import {
+  formatPlate,
+  isValidPlate,
+  normalizePlate,
+  parseMileageInput,
+  toOptionalTrimmed,
+} from "../../utils/format";
 import { ClientComboBox } from "../clients/ClientComboBox";
 import { Button } from "../ui/Button";
 import { ComboBox, type ComboBoxOption } from "../ui/ComboBox";
@@ -31,23 +37,17 @@ interface InlineVehiclePrefill {
   model: string;
 }
 
+const PARTIAL_OR_FULL_PLATE_REGEX = /^[A-Za-z]{3}-?(?:[0-9]{1,4}|[0-9][A-Za-z][0-9]{0,2})$/;
+
 function prefillFromQuery(query: string): InlineVehiclePrefill {
   const trimmed = query.trim();
-  if (!trimmed) {
+  if (!trimmed || /\s/.test(trimmed)) {
     return { plate: "", brand: "", model: "" };
   }
-  if (isValidPlate(trimmed) || /^[A-Za-z]{3}-?[0-9][0-9A-Za-z]{0,3}$/.test(trimmed)) {
+  if (isValidPlate(trimmed) || PARTIAL_OR_FULL_PLATE_REGEX.test(trimmed)) {
     return { plate: trimmed.toUpperCase(), brand: "", model: "" };
   }
-  const parts = trimmed.split(/\s+/);
-  if (parts.length > 1) {
-    return {
-      plate: "",
-      brand: parts[0],
-      model: parts.slice(1).join(" "),
-    };
-  }
-  return { plate: "", brand: "", model: trimmed };
+  return { plate: "", brand: "", model: "" };
 }
 
 interface InlineVehicleCreatePanelProps {
@@ -67,6 +67,8 @@ function InlineVehicleCreatePanel({
   onVehicleCreated,
   onClientCreated,
 }: InlineVehicleCreatePanelProps) {
+  const plateHintId = useId();
+  const panelRef = useRef<HTMLFieldSetElement>(null);
   const prefill = useMemo(() => prefillFromQuery(initialQuery), [initialQuery]);
   const [clientId, setClientId] = useState("");
   const [lastCreatedClient, setLastCreatedClient] = useState<Client | null>(null);
@@ -76,18 +78,42 @@ function InlineVehicleCreatePanel({
   const [year, setYear] = useState("");
   const [color, setColor] = useState("");
   const [mileage, setMileage] = useState("");
+  const [inlineClientOpen, setInlineClientOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
+  useEffect(() => {
+    const firstInput = panelRef.current?.querySelector<HTMLInputElement>("input:not([disabled])");
+    firstInput?.focus();
+  }, []);
+
+  function clearFieldError(field: string) {
+    setFieldErrors((prev) => {
+      if (!prev[field]) {
+        return prev;
+      }
+      const { [field]: _removed, ...rest } = prev;
+      return rest;
+    });
+  }
+
+  const normalizedPlatePreview = normalizePlate(plate);
+  const isPlatePreviewValid = Boolean(normalizedPlatePreview && !fieldErrors.plate);
   const platePreviewHint =
     plate.trim().length > 0 && !fieldErrors.plate
-      ? isValidPlate(plate)
-        ? `Placa válida: ${normalizePlate(plate)}`
+      ? normalizedPlatePreview
+        ? `Placa válida: ${normalizedPlatePreview}`
         : "Formatos aceitos: ABC1234 ou ABC1D23"
       : "Formatos aceitos: antigo (ABC1234) ou Mercosul (ABC1D23)";
 
+  const maxAllowedYear = new Date().getFullYear() + 1;
+
   async function handleCreate() {
+    if (saving || inlineClientOpen) {
+      return;
+    }
+
     setFormError(null);
     setFieldErrors({});
 
@@ -112,19 +138,25 @@ function InlineVehicleCreatePanel({
 
     let parsedYear: number | null = null;
     if (year.trim()) {
-      const yr = Number.parseInt(year.trim(), 10);
-      if (!Number.isFinite(yr) || yr < 1900 || yr > 2100) {
-        nextErrors.year = "Ano inválido (entre 1900 e 2100).";
+      const trimmedYear = year.trim();
+      if (!/^\d+$/.test(trimmedYear)) {
+        nextErrors.year = `Ano inválido (entre 1900 e ${maxAllowedYear}).`;
       } else {
-        parsedYear = yr;
+        const yr = Number.parseInt(trimmedYear, 10);
+        if (!Number.isFinite(yr) || yr < 1900 || yr > maxAllowedYear) {
+          nextErrors.year = `Ano inválido (entre 1900 e ${maxAllowedYear}).`;
+        } else {
+          parsedYear = yr;
+        }
       }
     }
 
     let parsedMileage: number | null = null;
-    if (mileage.trim()) {
-      const km = Number.parseInt(mileage.trim(), 10);
-      if (!Number.isFinite(km) || km < 0) {
-        nextErrors.mileage = "Quilometragem deve ser maior ou igual a zero.";
+    if (mileage.trim() !== "") {
+      const km = parseMileageInput(mileage);
+      if (km === null) {
+        nextErrors.mileage =
+          "Quilometragem inválida. Informe um número inteiro até 9.999.999 (ex.: 45.000).";
       } else {
         parsedMileage = km;
       }
@@ -169,20 +201,48 @@ function InlineVehicleCreatePanel({
     }
   }
 
-  function handleFieldKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      event.stopPropagation();
+  function handlePanelKeyDown(event: KeyboardEvent<HTMLFieldSetElement>) {
+    if (event.key !== "Escape") {
+      return;
+    }
+    const innerComboOpen = Boolean(
+      panelRef.current?.querySelector('[role="combobox"][aria-expanded="true"]'),
+    );
+    if (event.defaultPrevented || innerComboOpen) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (saving || inlineClientOpen) {
+      return;
+    }
+    onCancel();
+  }
+
+  function handleFieldKeyDown(event: KeyboardEvent<HTMLInputElement>, allowSubmit = false) {
+    if (event.key !== "Enter") {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (
+      allowSubmit &&
+      clientId.trim() !== "" &&
+      plate.trim() !== "" &&
+      brand.trim() !== "" &&
+      model.trim() !== ""
+    ) {
       void handleCreate();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      onCancel();
     }
   }
 
   return (
-    <div className="mt-2 space-y-3 rounded-lg border border-blue-200 bg-blue-50/50 p-3">
+    <fieldset
+      ref={panelRef}
+      aria-label="Novo Veículo (cadastro rápido)"
+      onKeyDown={handlePanelKeyDown}
+      className="mt-2 min-w-0 space-y-3 rounded-lg border border-blue-200 bg-blue-50/50 p-3"
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-blue-900">Novo Veículo (cadastro rápido)</span>
         <button
@@ -190,7 +250,7 @@ function InlineVehicleCreatePanel({
           aria-label="Cancelar cadastro de veículo"
           onClick={onCancel}
           disabled={saving}
-          className="rounded p-1 text-slate-400 transition-colors hover:bg-blue-100 hover:text-slate-600 cursor-pointer"
+          className="rounded p-1 text-slate-500 transition-colors hover:bg-blue-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -212,47 +272,70 @@ function InlineVehicleCreatePanel({
         value={clientId}
         onChange={(nextClientId) => {
           setClientId(nextClientId);
-          setFieldErrors((prev) => {
-            if (!prev.clientId) return prev;
-            const { clientId: _removed, ...rest } = prev;
-            return rest;
-          });
+          clearFieldError("clientId");
         }}
         onClientCreated={(createdClient) => {
           setLastCreatedClient(createdClient);
           onClientCreated(createdClient);
         }}
+        onInlineCreateOpenChange={setInlineClientOpen}
         error={fieldErrors.clientId}
         disabled={saving}
       />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Input
-          label="Placa *"
-          value={plate}
-          onChange={(e) => setPlate(e.target.value.toUpperCase())}
-          onKeyDown={handleFieldKeyDown}
-          placeholder="ABC1D23"
-          hint={platePreviewHint}
-          error={fieldErrors.plate}
-        />
+        <div className="flex flex-col gap-1">
+          <Input
+            label="Placa *"
+            value={plate}
+            onChange={(e) => {
+              setPlate(e.target.value.toUpperCase());
+              clearFieldError("plate");
+            }}
+            onKeyDown={(e) => handleFieldKeyDown(e, false)}
+            placeholder="ABC1D23"
+            maxLength={8}
+            autoCapitalize="characters"
+            aria-describedby={plateHintId}
+            error={fieldErrors.plate}
+            disabled={saving}
+          />
+          <p
+            id={plateHintId}
+            className={
+              isPlatePreviewValid
+                ? "text-xs font-medium text-emerald-700"
+                : "text-xs text-slate-500"
+            }
+          >
+            {platePreviewHint}
+          </p>
+        </div>
 
         <Input
           label="Marca *"
           value={brand}
-          onChange={(e) => setBrand(e.target.value)}
-          onKeyDown={handleFieldKeyDown}
+          onChange={(e) => {
+            setBrand(e.target.value);
+            clearFieldError("brand");
+          }}
+          onKeyDown={(e) => handleFieldKeyDown(e, false)}
           placeholder="Ex.: Volkswagen"
           error={fieldErrors.brand}
+          disabled={saving}
         />
 
         <Input
           label="Modelo *"
           value={model}
-          onChange={(e) => setModel(e.target.value)}
-          onKeyDown={handleFieldKeyDown}
+          onChange={(e) => {
+            setModel(e.target.value);
+            clearFieldError("model");
+          }}
+          onKeyDown={(e) => handleFieldKeyDown(e, false)}
           placeholder="Ex.: Gol 1.6"
           error={fieldErrors.model}
+          disabled={saving}
         />
       </div>
 
@@ -261,32 +344,44 @@ function InlineVehicleCreatePanel({
           label="Ano"
           type="number"
           min={1900}
-          max={2100}
+          max={maxAllowedYear}
           value={year}
-          onChange={(e) => setYear(e.target.value)}
-          onKeyDown={handleFieldKeyDown}
+          onChange={(e) => {
+            setYear(e.target.value);
+            clearFieldError("year");
+          }}
+          onKeyDown={(e) => handleFieldKeyDown(e, false)}
           placeholder="2022"
           error={fieldErrors.year}
+          disabled={saving}
         />
 
         <Input
           label="Cor"
           value={color}
-          onChange={(e) => setColor(e.target.value)}
-          onKeyDown={handleFieldKeyDown}
+          onChange={(e) => {
+            setColor(e.target.value);
+            clearFieldError("color");
+          }}
+          onKeyDown={(e) => handleFieldKeyDown(e, false)}
           placeholder="Prata"
           error={fieldErrors.color}
+          disabled={saving}
         />
 
         <Input
           label="Quilometragem"
-          type="number"
-          min={0}
+          type="text"
+          inputMode="numeric"
           value={mileage}
-          onChange={(e) => setMileage(e.target.value)}
-          onKeyDown={handleFieldKeyDown}
-          placeholder="45000"
+          onChange={(e) => {
+            setMileage(e.target.value);
+            clearFieldError("mileage");
+          }}
+          onKeyDown={(e) => handleFieldKeyDown(e, true)}
+          placeholder="Ex.: 45.000"
           error={fieldErrors.mileage}
+          disabled={saving}
         />
       </div>
 
@@ -294,11 +389,17 @@ function InlineVehicleCreatePanel({
         <Button variant="secondary" size="sm" onClick={onCancel} disabled={saving}>
           Cancelar
         </Button>
-        <Button variant="primary" size="sm" onClick={() => void handleCreate()} loading={saving}>
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={() => void handleCreate()}
+          loading={saving}
+          disabled={inlineClientOpen}
+        >
           Salvar Veículo
         </Button>
       </div>
-    </div>
+    </fieldset>
   );
 }
 
@@ -321,7 +422,9 @@ export function VehicleComboBox({
       vehicles.map((vehicle) => ({
         value: String(vehicle.id),
         label: `${formatPlate(vehicle.plate)} — ${vehicle.brand} ${vehicle.model}`,
-        sublabel: vehicle.clientName,
+        sublabel:
+          [vehicle.clientName, vehicle.year, vehicle.color].filter(Boolean).join(" • ") ||
+          undefined,
         searchText: `${vehicle.plate} ${formatPlate(vehicle.plate)} ${vehicle.brand} ${vehicle.model} ${vehicle.clientName}`,
       })),
     [vehicles],

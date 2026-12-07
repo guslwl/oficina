@@ -144,6 +144,37 @@ fn load_items_by_order(
     Ok(items_by_order)
 }
 
+fn append_service_order_search_filter(
+    sql: &mut String,
+    bound: &mut Vec<rusqlite::types::Value>,
+    term: &str,
+) {
+    bound.push(like_pattern(term).into());
+    let idx = bound.len();
+    let compact_term: String = term
+        .chars()
+        .filter(|c| *c != '-' && !c.is_whitespace())
+        .collect();
+    let compact_plate_clause = if compact_term.is_empty() {
+        String::new()
+    } else {
+        bound.push(like_pattern(&compact_term).into());
+        let compact_idx = bound.len();
+        format!(" OR REPLACE(REPLACE(v.plate, '-', ''), ' ', '') LIKE ?{compact_idx} ESCAPE '\\'")
+    };
+    let _ = write!(
+        sql,
+        " AND (
+            v.plate LIKE ?{idx} ESCAPE '\\'{compact_plate_clause}
+            OR v.brand LIKE ?{idx} ESCAPE '\\'
+            OR v.model LIKE ?{idx} ESCAPE '\\'
+            OR c.name LIKE ?{idx} ESCAPE '\\'
+            OR so.description LIKE ?{idx} ESCAPE '\\'
+            OR CAST(so.id AS TEXT) LIKE ?{idx} ESCAPE '\\'
+        )"
+    );
+}
+
 pub(crate) fn fetch_list_items_with_query(
     conn: &Connection,
     status: Option<ServiceOrderStatus>,
@@ -177,19 +208,7 @@ pub(crate) fn fetch_list_items_with_query(
         let _ = write!(sql, " AND so.status = ?{}", bound.len());
     }
     if let Some(term) = trimmed_search {
-        bound.push(like_pattern(&term).into());
-        let idx = bound.len();
-        let _ = write!(
-            sql,
-            " AND (
-                v.plate LIKE ?{idx} ESCAPE '\\'
-                OR v.brand LIKE ?{idx} ESCAPE '\\'
-                OR v.model LIKE ?{idx} ESCAPE '\\'
-                OR c.name LIKE ?{idx} ESCAPE '\\'
-                OR so.description LIKE ?{idx} ESCAPE '\\'
-                OR CAST(so.id AS TEXT) LIKE ?{idx} ESCAPE '\\'
-            )"
-        );
+        append_service_order_search_filter(&mut sql, &mut bound, &term);
     }
 
     sql.push_str(" ORDER BY (so.archived_at IS NOT NULL) ASC, so.updated_at DESC, so.id DESC");
@@ -1405,6 +1424,77 @@ mod tests {
             panic!("expected NOT_FOUND when unarchiving missing OS");
         };
         assert_eq!(not_found_missing.payload().code, "NOT_FOUND");
+
+        Ok(())
+    }
+
+    #[test]
+    fn search_service_orders_matches_hyphenated_and_partial_plate() -> AppResult<()> {
+        let mut conn = open_in_memory_db()?;
+        let other_vehicle_id = setup_vehicle(&conn)?;
+
+        let client = create_client_db(
+            &conn,
+            ClientInput {
+                name: "Ricardo".to_string(),
+                phone: None,
+                document: None,
+                email: None,
+                notes: None,
+            },
+        )?;
+        let target_vehicle = create_vehicle_db(
+            &conn,
+            VehicleInput {
+                client_id: client.id,
+                plate: "ABC-1234".to_string(),
+                brand: "Chevrolet".to_string(),
+                model: "Corsa".to_string(),
+                year: Some(2015),
+                color: None,
+                mileage: None,
+                notes: None,
+            },
+        )?;
+
+        let target_os = create_service_order_db(
+            &mut conn,
+            CreateServiceOrderInput {
+                vehicle_id: target_vehicle.id,
+                description: "Alinhamento".to_string(),
+                diagnosis: None,
+                discount_cents: None,
+                footer_notes: None,
+                due_at: None,
+                items: vec![],
+            },
+        )?;
+        let _other_os = create_service_order_db(
+            &mut conn,
+            CreateServiceOrderInput {
+                vehicle_id: other_vehicle_id,
+                description: "Troca de óleo".to_string(),
+                diagnosis: None,
+                discount_cents: None,
+                footer_notes: None,
+                due_at: None,
+                items: vec![],
+            },
+        )?;
+
+        let full_hyphen =
+            list_service_orders_filtered_db(&conn, None, Some("ABC-1234".to_string()), false)?;
+        assert_eq!(full_hyphen.len(), 1);
+        assert_eq!(full_hyphen[0].id, target_os.order.id);
+
+        let partial_hyphen =
+            list_service_orders_filtered_db(&conn, None, Some("ABC-1".to_string()), false)?;
+        assert_eq!(partial_hyphen.len(), 1);
+        assert_eq!(partial_hyphen[0].id, target_os.order.id);
+
+        let hyphens_only =
+            list_service_orders_filtered_db(&conn, None, Some("---".to_string()), false)?;
+        assert_eq!(hyphens_only.len(), 0);
 
         Ok(())
     }

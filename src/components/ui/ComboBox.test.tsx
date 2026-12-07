@@ -189,4 +189,95 @@ describe("ComboBox", () => {
     expect(alert).toHaveTextContent("Selecione um cliente ativo.");
     expect(input).toHaveAttribute("aria-describedby", alert.id);
   });
+
+  it("keeps selected label visible on Tab focus without opening dropdown, and allows searching on click or typing", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <div>
+        <button type="button">Antes</button>
+        <ControlledComboBox initialValue="1" />
+      </div>,
+    );
+
+    const beforeBtn = screen.getByRole("button", { name: "Antes" });
+    await user.click(beforeBtn);
+    await user.tab();
+
+    const input = screen.getByRole("combobox", { name: "Item" });
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("João Silva");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+
+    await user.keyboard("Maria");
+    const listbox = screen.getByRole("listbox");
+    expect(within(listbox).getByText("Maria Oliveira")).toBeInTheDocument();
+    expect(within(listbox).queryByText("João Silva")).not.toBeInTheDocument();
+  });
+
+  it("resets query on Escape and calculates ArrowUp last index from full list when closed", async () => {
+    const user = userEvent.setup();
+
+    render(<ControlledComboBox initialValue="1" />);
+
+    const input = screen.getByRole("combobox", { name: "Item" });
+    await user.click(input);
+    await user.type(input, "maria");
+
+    expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(1);
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(input).toHaveValue("João Silva");
+
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(input).toHaveValue("ABC-1234 — Fiat Uno");
+  });
+
+  it("exposes WAI-ARIA option tabIndex=-1, listbox aria-labelledby, chevron label toggle, and loading state", async () => {
+    const user = userEvent.setup();
+
+    render(<ComboBox label="Item" options={SAMPLE_OPTIONS} value="" onChange={vi.fn()} loading />);
+
+    const input = screen.getByRole("combobox", { name: "Item" });
+    expect(input).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: "Abrir opções" })).toBeInTheDocument();
+
+    await user.click(input);
+    const chevronClose = screen.getByRole("button", { name: "Fechar opções" });
+    expect(chevronClose).toBeInTheDocument();
+
+    const listbox = screen.getByRole("listbox");
+    const label = screen.getByText("Item");
+    expect(listbox).toHaveAttribute("aria-labelledby", label.id);
+
+    const options = within(listbox).getAllByRole("option");
+    for (const option of options) {
+      expect(option).toHaveAttribute("tabindex", "-1");
+    }
+  });
+
+  it("restores focus to combobox input after inline creation completes and calls scrollIntoView", async () => {
+    const user = userEvent.setup();
+    const scrollIntoViewMock = vi.fn();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoViewMock;
+
+    try {
+      render(<InlineControlledComboBox />);
+
+      const input = screen.getByRole("combobox", { name: "Cliente" });
+      await user.click(input);
+      expect(scrollIntoViewMock).toHaveBeenCalledWith({ block: "nearest" });
+
+      await user.type(input, "Oficina Nova");
+      await user.click(screen.getByRole("option", { name: /Cadastrar cliente "Oficina Nova"/ }));
+      await user.click(screen.getByRole("button", { name: "Confirmar Inline" }));
+
+      expect(input).toHaveFocus();
+      expect(input).toHaveValue("Oficina Nova");
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
 });

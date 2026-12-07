@@ -4,6 +4,12 @@
   @page {
     size: A4;
     margin: 12mm;
+
+    @bottom-right {
+      content: "Página " counter(page) " de " counter(pages);
+      font-size: 9pt;
+      color: #334155;
+    }
   }
 
   html,
@@ -30,5 +36,30 @@
     border: none;
     margin: 0;
     padding: 0;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-footer-group;
+  }
+
+  tr,
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  h2,
+  h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .print-exact {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
 }

@@ -1,7 +1,8 @@
 import { Plus, PlusSquare, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { formatCurrencyCents } from "../../utils/money";
 import { Button } from "../ui/Button";
+import { CurrencyInput } from "../ui/CurrencyInput";
 import {
   computeDraftPartNetCents,
   computeDraftServiceNetCents,
@@ -9,6 +10,7 @@ import {
   createEmptyServiceGroup,
   type DraftItemsState,
   type DraftPartRow,
+  type DraftServiceGroup,
 } from "./serviceOrderDraft";
 
 export interface ServiceOrderItemsEditorProps {
@@ -16,10 +18,21 @@ export interface ServiceOrderItemsEditorProps {
   onChange: (next: DraftItemsState) => void;
   active: boolean;
   disabled?: boolean;
+  shortcutsEnabled?: boolean;
+  error?: string;
+}
+
+const PART_GRID_COLS = "md:grid-cols-[minmax(0,1fr)_72px_108px_108px_124px]";
+
+function preventEnterSubmit(event: KeyboardEvent<HTMLInputElement>) {
+  if (event.key === "Enter") {
+    event.preventDefault();
+  }
 }
 
 interface PartRowEditorProps {
   part: DraftPartRow;
+  partIndex: number;
   disabled: boolean;
   isTreeBranch: boolean;
   registerInputRef: (key: string, el: HTMLInputElement | null) => void;
@@ -29,6 +42,7 @@ interface PartRowEditorProps {
 
 function PartRowEditor({
   part,
+  partIndex,
   disabled,
   isTreeBranch,
   registerInputRef,
@@ -39,15 +53,18 @@ function PartRowEditor({
   const branchClass = isTreeBranch
     ? "relative before:pointer-events-none before:absolute before:-left-3.5 before:top-1/2 before:h-0.5 before:w-3.5 before:bg-slate-200"
     : "";
+  const removeLabel = part.description.trim()
+    ? `Remover peça ${part.description.trim()}`
+    : `Remover peça ${partIndex + 1}`;
 
   return (
     <div
-      className={`${branchClass} grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 sm:grid-cols-12 sm:items-center`.trim()}
+      className={`${branchClass} grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 ${PART_GRID_COLS} md:items-center`.trim()}
     >
-      <div className="sm:col-span-5">
+      <div>
         <label
           htmlFor={`part-desc-${part.localKey}`}
-          className="mb-1 block text-xs font-medium text-slate-600 sm:sr-only"
+          className="mb-1 block text-xs font-medium text-slate-600 md:sr-only"
         >
           Peça
         </label>
@@ -58,16 +75,17 @@ function PartRowEditor({
           value={part.description}
           disabled={disabled}
           onChange={(e) => onChange({ ...part, description: e.target.value })}
+          onKeyDown={preventEnterSubmit}
           placeholder="Nome da peça..."
-          className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500"
+          className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500"
         />
       </div>
 
-      <div className="grid grid-cols-3 gap-2 sm:contents">
-        <div className="sm:col-span-1">
+      <div className="grid grid-cols-3 gap-2 md:contents">
+        <div>
           <label
             htmlFor={`part-qty-${part.localKey}`}
-            className="mb-1 block text-xs font-medium text-slate-600 sm:sr-only"
+            className="mb-1 block text-xs font-medium text-slate-600 md:sr-only"
           >
             Qtd
           </label>
@@ -78,60 +96,75 @@ function PartRowEditor({
             value={part.quantity}
             disabled={disabled}
             onChange={(e) => onChange({ ...part, quantity: e.target.value })}
+            onKeyDown={preventEnterSubmit}
             className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs tabular-nums text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500"
           />
         </div>
 
-        <div className="sm:col-span-2">
+        <div>
           <label
             htmlFor={`part-unit-${part.localKey}`}
-            className="mb-1 block text-xs font-medium text-slate-600 sm:sr-only"
+            className="mb-1 block text-xs font-medium text-slate-600 md:sr-only"
           >
             Unit. (R$)
           </label>
-          <input
+          <CurrencyInput
+            bare
             id={`part-unit-${part.localKey}`}
-            type="text"
             value={part.unitPrice}
             disabled={disabled}
-            onChange={(e) => onChange({ ...part, unitPrice: e.target.value })}
-            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500"
+            onValueChange={(unitPrice) => onChange({ ...part, unitPrice })}
+            onKeyDown={preventEnterSubmit}
           />
         </div>
 
-        <div className="sm:col-span-2">
+        <div>
           <label
             htmlFor={`part-disc-${part.localKey}`}
-            className="mb-1 block text-xs font-medium text-slate-600 sm:sr-only"
+            className="mb-1 block text-xs font-medium text-slate-600 md:sr-only"
           >
             Desc. (R$)
           </label>
-          <input
+          <CurrencyInput
+            bare
             id={`part-disc-${part.localKey}`}
-            type="text"
             value={part.discount}
             disabled={disabled}
-            onChange={(e) => onChange({ ...part, discount: e.target.value })}
-            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500"
+            onValueChange={(discount) => onChange({ ...part, discount })}
+            onKeyDown={preventEnterSubmit}
           />
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2 sm:col-span-2 sm:justify-end">
+      <div className="flex items-center justify-between gap-2 md:justify-end">
         <span className="text-xs font-semibold tabular-nums text-slate-800">
           {formatCurrencyCents(lineNetCents)}
         </span>
         <button
           type="button"
-          aria-label="Remover peça"
+          aria-label={removeLabel}
           title="Remover peça"
           disabled={disabled}
           onClick={onRemove}
-          className="rounded-md p-1 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50 cursor-pointer"
+          className="rounded-md p-1 text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:bg-red-50 focus-visible:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-50 cursor-pointer"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
+    </div>
+  );
+}
+
+function PartsColumnHeader() {
+  return (
+    <div
+      className={`hidden gap-2 px-2 text-xs font-medium text-slate-600 md:grid ${PART_GRID_COLS}`}
+    >
+      <span>Peça</span>
+      <span>Qtd</span>
+      <span>Unit. (R$)</span>
+      <span>Desc. (R$)</span>
+      <span className="text-right">Líquido</span>
     </div>
   );
 }
@@ -141,12 +174,15 @@ export function ServiceOrderItemsEditor({
   onChange,
   active,
   disabled = false,
+  shortcutsEnabled = true,
+  error,
 }: ServiceOrderItemsEditorProps) {
   const inputRefs = useRef<Map<string, HTMLInputElement | null>>(new Map());
   const [pendingFocusKey, setPendingFocusKey] = useState<string | null>(null);
   const [activeServiceKey, setActiveServiceKey] = useState<string | null>(
     value.services[0]?.localKey ?? null,
   );
+  const [confirmRemoveServiceKey, setConfirmRemoveServiceKey] = useState<string | null>(null);
 
   const latestRef = useRef({ value, onChange, activeServiceKey });
   latestRef.current = { value, onChange, activeServiceKey };
@@ -158,6 +194,27 @@ export function ServiceOrderItemsEditor({
       inputRefs.current.delete(key);
     }
   }, []);
+
+  useEffect(() => {
+    if (value.services.length === 0) {
+      if (activeServiceKey !== null) {
+        setActiveServiceKey(null);
+      }
+      if (confirmRemoveServiceKey !== null) {
+        setConfirmRemoveServiceKey(null);
+      }
+      return;
+    }
+    if (!activeServiceKey || !value.services.some((s) => s.localKey === activeServiceKey)) {
+      setActiveServiceKey(value.services[0].localKey);
+    }
+    if (confirmRemoveServiceKey) {
+      const target = value.services.find((s) => s.localKey === confirmRemoveServiceKey);
+      if (!target || target.parts.length === 0) {
+        setConfirmRemoveServiceKey(null);
+      }
+    }
+  }, [value.services, activeServiceKey, confirmRemoveServiceKey]);
 
   useEffect(() => {
     if (!pendingFocusKey) {
@@ -191,6 +248,7 @@ export function ServiceOrderItemsEditor({
       ),
     });
     setActiveServiceKey(serviceKey);
+    setConfirmRemoveServiceKey((prev) => (prev === serviceKey ? null : prev));
     setPendingFocusKey(newPart.localKey);
   }, []);
 
@@ -205,11 +263,11 @@ export function ServiceOrderItemsEditor({
   }, []);
 
   useEffect(() => {
-    if (!active || disabled) {
+    if (!active || !shortcutsEnabled || disabled) {
       return;
     }
 
-    function handleKeyDown(event: KeyboardEvent) {
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
       if (!event.altKey || event.ctrlKey || event.metaKey) {
         return;
       }
@@ -242,7 +300,30 @@ export function ServiceOrderItemsEditor({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [active, disabled, handleAddService, handleAddPartToService, handleAddStandalonePart]);
+  }, [
+    active,
+    shortcutsEnabled,
+    disabled,
+    handleAddService,
+    handleAddPartToService,
+    handleAddStandalonePart,
+  ]);
+
+  function removeService(serviceKey: string) {
+    onChange({
+      ...value,
+      services: value.services.filter((s) => s.localKey !== serviceKey),
+    });
+    setConfirmRemoveServiceKey((prev) => (prev === serviceKey ? null : prev));
+  }
+
+  function handleRequestRemoveService(service: DraftServiceGroup) {
+    if (service.parts.length === 0) {
+      removeService(service.localKey);
+      return;
+    }
+    setConfirmRemoveServiceKey(service.localKey);
+  }
 
   const isEmpty = value.services.length === 0 && value.standaloneParts.length === 0;
   const standaloneTotalCents = value.standaloneParts.reduce(
@@ -251,11 +332,15 @@ export function ServiceOrderItemsEditor({
   );
 
   return (
-    <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+    <div
+      className={`space-y-3 rounded-lg border bg-slate-50 p-3 ${
+        error ? "border-red-400 ring-1 ring-red-200" : "border-slate-200"
+      }`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-slate-800">Serviços e Peças</h3>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-600">
             Atalhos:{" "}
             <kbd className="rounded border border-slate-300 bg-white px-1 py-0.5 font-mono text-[11px] text-slate-700">
               Alt+S
@@ -296,9 +381,18 @@ export function ServiceOrderItemsEditor({
         </div>
       </div>
 
+      {error ? (
+        <div
+          role="alert"
+          className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+        >
+          {error}
+        </div>
+      ) : null}
+
       {isEmpty ? (
         <div className="space-y-2 rounded-lg border border-dashed border-slate-300 bg-white p-5 text-center">
-          <p className="text-xs text-slate-500">Nenhum serviço ou peça adicionado.</p>
+          <p className="text-xs text-slate-600">Nenhum serviço ou peça adicionado.</p>
           <div className="flex flex-wrap justify-center gap-2">
             <Button
               variant="secondary"
@@ -330,61 +424,116 @@ export function ServiceOrderItemsEditor({
             );
             const countLabel =
               service.parts.length === 1 ? "1 peça" : `${service.parts.length} peças`;
+            const isActiveService = activeServiceKey === service.localKey;
+            const isConfirmingRemoval = confirmRemoveServiceKey === service.localKey;
 
             return (
               <div
                 key={service.localKey}
                 onFocusCapture={() => setActiveServiceKey(service.localKey)}
-                className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3"
+                className={`space-y-2.5 rounded-lg border bg-white p-3 transition-colors ${
+                  isActiveService ? "border-blue-300 ring-1 ring-blue-200" : "border-slate-200"
+                }`}
               >
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
-                  <div className="flex items-end gap-2 sm:col-span-6">
-                    <span className="flex h-9 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-bold text-slate-700">
-                      {idx + 1}.
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-slate-100 px-2 text-xs font-bold text-slate-700">
+                      Serviço #{idx + 1}
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <label
-                        htmlFor={`svc-desc-${service.localKey}`}
-                        className="mb-1 block text-xs font-medium text-slate-600"
-                      >
-                        Serviço
-                      </label>
-                      <input
-                        id={`svc-desc-${service.localKey}`}
-                        ref={(el) => registerInputRef(service.localKey, el)}
-                        type="text"
-                        value={service.description}
-                        disabled={disabled}
-                        onChange={(e) => {
-                          const description = e.target.value;
-                          onChange({
-                            ...value,
-                            services: value.services.map((s) =>
-                              s.localKey === service.localKey ? { ...s, description } : s,
-                            ),
-                          });
-                        }}
-                        placeholder="Ex.: Troca de óleo e filtros"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500"
-                      />
-                    </div>
+                    {value.services.length > 1 && isActiveService ? (
+                      <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
+                        Ativo (Alt+P)
+                      </span>
+                    ) : null}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 sm:contents">
-                    <div className="sm:col-span-2">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Trash2 className="h-3.5 w-3.5" />}
+                    aria-label={`Remover serviço ${idx + 1}`}
+                    title="Remover serviço"
+                    disabled={disabled}
+                    onClick={() => handleRequestRemoveService(service)}
+                    className="text-slate-500 hover:bg-red-50 hover:text-red-600 focus-visible:bg-red-50 focus-visible:text-red-600 focus-visible:ring-red-500"
+                  >
+                    Remover serviço
+                  </Button>
+                </div>
+
+                {isConfirmingRemoval ? (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                  >
+                    <span className="font-medium">
+                      Remover serviço e {service.parts.length}{" "}
+                      {service.parts.length === 1 ? "peça" : "peças"}?
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={disabled}
+                        onClick={() => setConfirmRemoveServiceKey(null)}
+                      >
+                        Cancelar
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        disabled={disabled}
+                        onClick={() => removeService(service.localKey)}
+                      >
+                        Confirmar
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,1fr)_128px_128px_auto] md:items-end">
+                  <div className="min-w-0">
+                    <label
+                      htmlFor={`svc-desc-${service.localKey}`}
+                      className="mb-1 block text-xs font-medium text-slate-600"
+                    >
+                      Serviço
+                    </label>
+                    <input
+                      id={`svc-desc-${service.localKey}`}
+                      ref={(el) => registerInputRef(service.localKey, el)}
+                      type="text"
+                      value={service.description}
+                      disabled={disabled}
+                      onChange={(e) => {
+                        const description = e.target.value;
+                        onChange({
+                          ...value,
+                          services: value.services.map((s) =>
+                            s.localKey === service.localKey ? { ...s, description } : s,
+                          ),
+                        });
+                      }}
+                      onKeyDown={preventEnterSubmit}
+                      placeholder="Ex.: Troca de óleo e filtros"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 md:contents">
+                    <div>
                       <label
                         htmlFor={`svc-labor-${service.localKey}`}
                         className="mb-1 block text-xs font-medium text-slate-600"
                       >
                         Mão de obra (R$)
                       </label>
-                      <input
+                      <CurrencyInput
+                        bare
                         id={`svc-labor-${service.localKey}`}
-                        type="text"
                         value={service.laborPrice}
                         disabled={disabled}
-                        onChange={(e) => {
-                          const laborPrice = e.target.value;
+                        onValueChange={(laborPrice) => {
                           onChange({
                             ...value,
                             services: value.services.map((s) =>
@@ -392,24 +541,24 @@ export function ServiceOrderItemsEditor({
                             ),
                           });
                         }}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm tabular-nums text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500"
+                        onKeyDown={preventEnterSubmit}
+                        className="rounded-lg! py-2! text-sm!"
                       />
                     </div>
 
-                    <div className="sm:col-span-2">
+                    <div>
                       <label
                         htmlFor={`svc-disc-${service.localKey}`}
                         className="mb-1 block text-xs font-medium text-slate-600"
                       >
                         Desc. (R$)
                       </label>
-                      <input
+                      <CurrencyInput
+                        bare
                         id={`svc-disc-${service.localKey}`}
-                        type="text"
                         value={service.discount}
                         disabled={disabled}
-                        onChange={(e) => {
-                          const discount = e.target.value;
+                        onValueChange={(discount) => {
                           onChange({
                             ...value,
                             services: value.services.map((s) =>
@@ -417,12 +566,13 @@ export function ServiceOrderItemsEditor({
                             ),
                           });
                         }}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm tabular-nums text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500"
+                        onKeyDown={preventEnterSubmit}
+                        className="rounded-lg! py-2! text-sm!"
                       />
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end gap-1 sm:col-span-2">
+                  <div className="flex items-center justify-end md:justify-start">
                     <Button
                       variant="secondary"
                       size="sm"
@@ -430,44 +580,23 @@ export function ServiceOrderItemsEditor({
                       onClick={() => handleAddPartToService(service.localKey)}
                       disabled={disabled}
                       title="Adicionar peça a este serviço (Alt+P)"
-                      aria-label={`Adicionar peça ao serviço ${idx + 1}`}
-                      className="border-blue-200 text-blue-700 hover:bg-blue-50"
+                      aria-label={`+ Peça — Adicionar peça ao serviço ${idx + 1}`}
+                      className="h-9 border-blue-200 text-blue-700 hover:bg-blue-50"
                     >
-                      Peça
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Remover serviço ${idx + 1}`}
-                      title="Remover serviço"
-                      disabled={disabled}
-                      onClick={() =>
-                        onChange({
-                          ...value,
-                          services: value.services.filter((s) => s.localKey !== service.localKey),
-                        })
-                      }
-                      className="text-slate-400 hover:bg-red-50 hover:text-red-600"
-                    >
-                      <Trash2 className="h-4 w-4" />
+                      + Peça
                     </Button>
                   </div>
                 </div>
 
                 {service.parts.length > 0 ? (
-                  <div className="ml-5 space-y-2 border-l-2 border-slate-200 pl-3.5 sm:ml-7">
-                    <div className="hidden gap-2 px-2 text-xs font-medium text-slate-500 sm:grid sm:grid-cols-12">
-                      <span className="sm:col-span-5">Peça</span>
-                      <span className="sm:col-span-1">Qtd</span>
-                      <span className="sm:col-span-2">Unit. (R$)</span>
-                      <span className="sm:col-span-2">Desc. (R$)</span>
-                      <span className="text-right sm:col-span-2">Líquido</span>
-                    </div>
+                  <div className="ml-4 space-y-2 border-l-2 border-slate-200 pl-3.5 sm:ml-6">
+                    <PartsColumnHeader />
 
-                    {service.parts.map((part) => (
+                    {service.parts.map((part, partIdx) => (
                       <PartRowEditor
                         key={part.localKey}
                         part={part}
+                        partIndex={partIdx}
                         disabled={disabled}
                         isTreeBranch
                         registerInputRef={registerInputRef}
@@ -503,8 +632,8 @@ export function ServiceOrderItemsEditor({
                     ))}
                   </div>
                 ) : (
-                  <div className="ml-5 border-l-2 border-dashed border-slate-200 pl-3.5 sm:ml-7">
-                    <p className="py-1 text-xs text-slate-400">
+                  <div className="ml-4 border-l-2 border-dashed border-slate-200 pl-3.5 sm:ml-6">
+                    <p className="py-1 text-xs text-slate-600">
                       Nenhuma peça vinculada. Clique em <strong>+ Peça</strong> ou pressione{" "}
                       <strong>Alt+P</strong>.
                     </p>
@@ -540,19 +669,14 @@ export function ServiceOrderItemsEditor({
                 </Button>
               </div>
 
-              <div className="hidden gap-2 px-2 text-xs font-medium text-slate-500 sm:grid sm:grid-cols-12">
-                <span className="sm:col-span-5">Peça</span>
-                <span className="sm:col-span-1">Qtd</span>
-                <span className="sm:col-span-2">Unit. (R$)</span>
-                <span className="sm:col-span-2">Desc. (R$)</span>
-                <span className="text-right sm:col-span-2">Líquido</span>
-              </div>
+              <PartsColumnHeader />
 
               <div className="space-y-2">
-                {value.standaloneParts.map((part) => (
+                {value.standaloneParts.map((part, partIdx) => (
                   <PartRowEditor
                     key={part.localKey}
                     part={part}
+                    partIndex={partIdx}
                     disabled={disabled}
                     isTreeBranch={false}
                     registerInputRef={registerInputRef}

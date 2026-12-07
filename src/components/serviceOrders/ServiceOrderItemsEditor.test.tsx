@@ -1,7 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ServiceOrderItemsEditor } from "./ServiceOrderItemsEditor";
 import {
   createInitialDraftItemsState,
@@ -13,25 +13,39 @@ import {
 function ControlledItemsEditor({
   initialState = createInitialDraftItemsState(),
   active = true,
+  shortcutsEnabled = true,
+  error,
 }: {
   initialState?: DraftItemsState;
   active?: boolean;
+  shortcutsEnabled?: boolean;
+  error?: string;
 }) {
   const [draft, setDraft] = useState<DraftItemsState>(initialState);
-  return <ServiceOrderItemsEditor value={draft} onChange={setDraft} active={active} />;
+  return (
+    <ServiceOrderItemsEditor
+      value={draft}
+      onChange={setDraft}
+      active={active}
+      shortcutsEnabled={shortcutsEnabled}
+      error={error}
+    />
+  );
 }
 
 describe("ServiceOrderItemsEditor & draft helpers", () => {
-  it("adds services via button and Alt+S, focusing the new service input", async () => {
+  it("adds services via button and Alt+S, focusing the new service input and showing active badge", async () => {
     const user = userEvent.setup();
     render(<ControlledItemsEditor />);
 
     expect(screen.getAllByLabelText("Serviço")).toHaveLength(1);
+    expect(screen.queryByText("Ativo (Alt+P)")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Adicionar Serviço" }));
     const servicesAfterBtn = screen.getAllByLabelText("Serviço");
     expect(servicesAfterBtn).toHaveLength(2);
     expect(servicesAfterBtn[1]).toHaveFocus();
+    expect(screen.getByText("Ativo (Alt+P)")).toBeInTheDocument();
 
     await user.keyboard("{Alt>}s{/Alt}");
     const servicesAfterShortcut = screen.getAllByLabelText("Serviço");
@@ -80,14 +94,16 @@ describe("ServiceOrderItemsEditor & draft helpers", () => {
     expect(standaloneInputs[2]).toHaveFocus();
   });
 
-  it("removes parts and services and updates live subtotals", async () => {
+  it("removes parts and empty services directly and updates live subtotals", async () => {
     const user = userEvent.setup();
     render(<ControlledItemsEditor />);
 
     await user.type(screen.getByLabelText("Serviço"), "Alinhamento");
     const laborInput = screen.getByLabelText("Mão de obra (R$)");
     await user.clear(laborInput);
-    await user.type(laborInput, "150,00");
+    await user.type(laborInput, "150");
+    fireEvent.blur(laborInput);
+    expect(laborInput).toHaveValue("150,00");
 
     await user.click(screen.getByRole("button", { name: /Adicionar peça ao serviço 1/i }));
     await user.type(screen.getByLabelText("Peça"), "Parafuso cambagem");
@@ -98,12 +114,87 @@ describe("ServiceOrderItemsEditor & draft helpers", () => {
     expect(screen.getByText(/Subtotal do serviço \(1 peça\):/i)).toBeInTheDocument();
     expect(screen.getByText(/200,00/)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Remover peça" }));
+    await user.click(screen.getByRole("button", { name: /Remover peça Parafuso cambagem/i }));
     expect(screen.queryByLabelText("Peça")).not.toBeInTheDocument();
     expect(screen.getByText(/Subtotal do serviço \(0 peças\):/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Remover serviço 1/i }));
     expect(screen.getByText(/Nenhum serviço ou peça adicionado/i)).toBeInTheDocument();
+  });
+
+  it("requires confirmation before removing a service that has linked parts", async () => {
+    const user = userEvent.setup();
+    render(<ControlledItemsEditor />);
+
+    await user.type(screen.getByLabelText("Serviço"), "Revisão de freios");
+    await user.click(screen.getByRole("button", { name: /Adicionar peça ao serviço 1/i }));
+    await user.type(screen.getByLabelText("Peça"), "Pastilha dianteira");
+
+    await user.click(screen.getByRole("button", { name: /Remover serviço 1/i }));
+
+    const confirmAlert = screen.getByRole("alert");
+    expect(confirmAlert).toHaveTextContent("Remover serviço e 1 peça?");
+    expect(screen.getByLabelText("Serviço")).toHaveValue("Revisão de freios");
+
+    await user.click(within(confirmAlert).getByRole("button", { name: "Cancelar" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Serviço")).toHaveValue("Revisão de freios");
+
+    await user.click(screen.getByRole("button", { name: /Remover serviço 1/i }));
+    await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Confirmar" }));
+    expect(screen.getByText(/Nenhum serviço ou peça adicionado/i)).toBeInTheDocument();
+  });
+
+  it("prevents Enter key inside editor inputs from submitting the parent OS form", async () => {
+    const user = userEvent.setup();
+    const handleSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+
+    render(
+      <form onSubmit={handleSubmit}>
+        <ControlledItemsEditor />
+        <button type="submit">Salvar</button>
+      </form>,
+    );
+
+    const svcInput = screen.getByLabelText("Serviço");
+    await user.click(svcInput);
+    await user.keyboard("{Enter}");
+
+    const laborInput = screen.getByLabelText("Mão de obra (R$)");
+    await user.click(laborInput);
+    await user.keyboard("{Enter}");
+
+    await user.click(screen.getByRole("button", { name: /Adicionar peça ao serviço 1/i }));
+    await user.keyboard("{Enter}");
+
+    await user.click(screen.getByLabelText("Qtd"));
+    await user.keyboard("{Enter}");
+
+    await user.click(screen.getByLabelText("Unit. (R$)"));
+    await user.keyboard("{Enter}");
+
+    for (const discInput of screen.getAllByLabelText("Desc. (R$)")) {
+      await user.click(discInput);
+      await user.keyboard("{Enter}");
+    }
+
+    expect(handleSubmit).not.toHaveBeenCalled();
+  });
+
+  it("pauses Alt+S/P/A shortcuts when shortcutsEnabled is false", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<ControlledItemsEditor shortcutsEnabled={false} />);
+
+    await user.keyboard("{Alt>}s{/Alt}");
+    await user.keyboard("{Alt>}p{/Alt}");
+    await user.keyboard("{Alt>}a{/Alt}");
+
+    expect(screen.getAllByLabelText("Serviço")).toHaveLength(1);
+    expect(screen.queryByLabelText("Peça")).not.toBeInTheDocument();
+
+    rerender(<ControlledItemsEditor shortcutsEnabled />);
+    await user.keyboard("{Alt>}s{/Alt}");
+    expect(screen.getAllByLabelText("Serviço")).toHaveLength(2);
   });
 
   it("round-trips items between persisted ServiceOrderItem[] and DraftItemsState", () => {

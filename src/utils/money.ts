@@ -34,7 +34,7 @@ export function centsToInputValue(cents: number): string {
 
 /**
  * Parses a BRL / decimal string into integer cents without floating-point drift.
- * Accepts "150,00", "1.250,50", "R$ 150,00", "150.00", "150".
+ * Accepts "150,00", "1.250,50", "1.200", "R$ 150,00", "150.00", "150".
  * Returns null if invalid or negative.
  */
 export function parseCurrencyToCents(raw: string): number | null {
@@ -65,6 +65,9 @@ export function parseCurrencyToCents(raw: string): number | null {
     }
   } else if (hasComma) {
     normalized = normalized.replace(",", ".");
+  } else if (hasDot && /^\d{1,3}(\.\d{3})+$/.test(normalized)) {
+    // pt-BR thousands separator without decimals: "1.200", "12.500", "1.234.567"
+    normalized = normalized.replace(/\./g, "");
   }
 
   if (!/^\d+(\.\d+)?$/.test(normalized)) {
