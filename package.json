@@ -19,6 +19,8 @@
     "rust:fmt": "cargo fmt --manifest-path src-tauri/Cargo.toml --all",
     "rust:fmt:check": "cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check",
     "rust:lint": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings",
+    "rust:test": "cargo test --manifest-path src-tauri/Cargo.toml --all-features",
+    "test:all": "npm run test:run && npm run rust:test",
     "check:all": "npm run check && npm run typecheck && npm run rust:fmt:check && npm run rust:lint",
     "prepare": "lefthook install"
   },
