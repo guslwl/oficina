@@ -4,6 +4,9 @@ fn greet(name: &str) -> String {
     format!("Hello, {name}! You've been greeted from Rust!")
 }
 
+#[tauri::command]
+fn add(a:i32,b:i32)->i32{ return a+b; }
+
 /// Starts the Tauri application.
 ///
 /// # Panics
@@ -14,7 +17,7 @@ fn greet(name: &str) -> String {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .invoke_handler(tauri::generate_handler![greet, add])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
