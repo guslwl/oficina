@@ -1,0 +1,180 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Build & Release (Windows)
+    needs: checks
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve next release version
+        id: version
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $config = Get-Content -Path "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+          $baseVersion = [string]$config.version
+          $productName = [string]$config.productName
+
+          if ([string]::IsNullOrWhiteSpace($productName)) {
+            throw "Missing productName in src-tauri/tauri.conf.json"
+          }
+
+          if ($baseVersion -notmatch '^(\d+)\.(\d+)\.(\d+)$') {
+            throw "Invalid semantic version '$baseVersion' in src-tauri/tauri.conf.json (expected MAJOR.MINOR.PATCH)"
+          }
+
+          [int]$major = $Matches[1]
+          [int]$minor = $Matches[2]
+          [int]$basePatch = $Matches[3]
+
+          $rawTags = @(git tag --list "v$major.$minor.*")
+          if ($LASTEXITCODE -ne 0) {
+            throw "git tag --list failed with exit code $LASTEXITCODE"
+          }
+
+          $tagPattern = "^v$major\.$minor\.(\d+)$"
+          $patches = @()
+          foreach ($t in $rawTags) {
+            $trimmed = $t.Trim()
+            if ($trimmed -match $tagPattern) {
+              $patches += [int]$Matches[1]
+            }
+          }
+
+          if ($patches.Count -gt 0) {
+            $maxPatch = ($patches | Measure-Object -Maximum).Maximum
+            $nextPatch = [Math]::Max($basePatch, $maxPatch + 1)
+          } else {
+            $nextPatch = $basePatch
+          }
+
+          $version = "$major.$minor.$nextPatch"
+          $tag = "v$version"
+
+          Write-Host "Base version: $baseVersion | Existing matching patches: $($patches.Count) | Resolved version: $version ($tag)"
+
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "product_name=$productName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          prefix-key: v0-release
+
+      - name: Install frontend dependencies
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) {
+            throw "npm ci failed with exit code $LASTEXITCODE"
+          }
+
+      - name: Build Windows installers & binary
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $configPath = Join-Path $env:RUNNER_TEMP "tauri-version.json"
+          $overrideJson = @{ version = $env:RELEASE_VERSION } | ConvertTo-Json -Compress
+          [System.IO.File]::WriteAllText($configPath, $overrideJson, [System.Text.UTF8Encoding]::new($false))
+
+          npx tauri build --ci --bundles msi,nsis --config "$configPath"
+          if ($LASTEXITCODE -ne 0) {
+            throw "tauri build failed with exit code $LASTEXITCODE"
+          }
+
+      - name: Stage Windows release assets
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          PRODUCT_NAME: ${{ steps.version.outputs.product_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $assetsDir = Join-Path $env:RUNNER_TEMP "release-assets"
+          if (Test-Path $assetsDir) {
+            Remove-Item -Path $assetsDir -Recurse -Force
+          }
+          New-Item -Path $assetsDir -ItemType Directory -Force | Out-Null
+
+          $nsisFiles = @(Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*.exe" -File)
+          if ($nsisFiles.Count -lt 1) {
+            throw "No NSIS installer (.exe) found in src-tauri/target/release/bundle/nsis"
+          }
+          foreach ($file in $nsisFiles) {
+            Copy-Item -Path $file.FullName -Destination $assetsDir
+          }
+
+          $msiFiles = @(Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter "*.msi" -File)
+          if ($msiFiles.Count -lt 1) {
+            throw "No MSI installer (.msi) found in src-tauri/target/release/bundle/msi"
+          }
+          foreach ($file in $msiFiles) {
+            Copy-Item -Path $file.FullName -Destination $assetsDir
+          }
+
+          $portableSource = Join-Path "src-tauri/target/release" "$($env:PRODUCT_NAME).exe"
+          if (-not (Test-Path $portableSource -PathType Leaf)) {
+            throw "Portable executable not found at $portableSource"
+          }
+          $portableTarget = Join-Path $assetsDir "$($env:PRODUCT_NAME)_$($env:RELEASE_VERSION)_x64-portable.exe"
+          Copy-Item -Path $portableSource -Destination $portableTarget
+
+          Write-Host "Staged release assets:"
+          Get-ChildItem -Path $assetsDir -File | Sort-Object Name | ForEach-Object {
+            Write-Host " - $($_.Name) ($($_.Length) bytes)"
+          }
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $assetsDir = Join-Path $env:RUNNER_TEMP "release-assets"
+          $files = @(Get-ChildItem -Path $assetsDir -File | Sort-Object Name | ForEach-Object { $_.FullName })
+          if ($files.Count -lt 1) {
+            throw "No release assets staged in $assetsDir"
+          }
+
+          gh release create "$env:RELEASE_TAG" @files `
+            --target "$env:GITHUB_SHA" `
+            --title "Oficina $env:RELEASE_TAG" `
+            --generate-notes
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release create failed with exit code $LASTEXITCODE"
+          }
