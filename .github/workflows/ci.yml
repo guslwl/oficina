@@ -21,15 +21,21 @@ jobs:
           node-version: 24
           cache: npm
 
-      - run: npm ci
+      - name: Install dependencies
+        id: install
+        run: npm ci
 
+      # Each check runs even if a previous check failed (as long as install worked),
+      # so a single CI run reports every problem at once.
       - name: Biome check
         run: npx biome ci .
 
       - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run typecheck
 
       - name: Build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run build
 
   rust:
@@ -58,6 +64,7 @@ jobs:
       # Use `vite build` only (no tsc) so TS errors don't hide Rust errors;
       # typechecking is already covered by the frontend job.
       - name: Build frontend
+        id: frontend
         working-directory: .
         run: |
           npm ci
@@ -67,4 +74,5 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: clippy
+        if: ${{ !cancelled() && steps.frontend.outcome == 'success' }}
         run: cargo clippy --all-targets --all-features -- -D warnings
