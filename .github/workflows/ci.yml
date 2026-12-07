@@ -14,9 +14,9 @@ jobs:
     name: Frontend (Biome + TypeScript)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
@@ -39,7 +39,7 @@ jobs:
       run:
         working-directory: src-tauri
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -49,17 +49,19 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
 
-      # tauri::generate_context! requires the frontend dist folder to exist
+      # tauri::generate_context! requires the frontend dist folder to exist.
+      # Use `vite build` only (no tsc) so TS errors don't hide Rust errors;
+      # typechecking is already covered by the frontend job.
       - name: Build frontend
         working-directory: .
         run: |
           npm ci
-          npm run build
+          npx vite build
 
       - name: rustfmt
         run: cargo fmt --all -- --check
