@@ -1,4 +1,9 @@
-import type { UpdateWorkshopSettingsInput, WorkshopSettings } from "../types/settings";
+import type {
+  McpServerStatus,
+  UpdateMcpSettingsInput,
+  UpdateWorkshopSettingsInput,
+  WorkshopSettings,
+} from "../types/settings";
 import type { IntegrationBalanceResult } from "../types/vehicle";
 import { invokeCommand } from "./client";
 
@@ -26,4 +31,12 @@ export function getIntegrationBalance(
   return invokeCommand<IntegrationBalanceResult | null>("get_integration_balance", {
     apiKey: apiKey ?? null,
   });
+}
+
+export function getMcpServerStatus(): Promise<McpServerStatus | null> {
+  return invokeCommand<McpServerStatus | null>("get_mcp_server_status");
+}
+
+export function updateMcpSettings(input: UpdateMcpSettingsInput): Promise<McpServerStatus> {
+  return invokeCommand<McpServerStatus>("update_mcp_settings", { input });
 }

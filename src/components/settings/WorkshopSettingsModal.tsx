@@ -1,13 +1,19 @@
-import { AlertTriangle, Eye, EyeOff, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, Copy, Eye, EyeOff, Loader2, RefreshCw } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   getIntegrationBalance,
+  getMcpServerStatus,
   getSimplesApiKey,
   setSimplesApiKey,
+  updateMcpSettings,
   updateWorkshopSettings,
 } from "../../api/settings";
 import { AppError } from "../../types/error";
-import type { UpdateWorkshopSettingsInput, WorkshopSettings } from "../../types/settings";
+import type {
+  McpServerStatus,
+  UpdateWorkshopSettingsInput,
+  WorkshopSettings,
+} from "../../types/settings";
 import type { IntegrationBalance } from "../../types/vehicle";
 import {
   formatCpfCnpj,
@@ -72,6 +78,48 @@ function snapshotsEqual(a: WorkshopFormSnapshot, b: WorkshopFormSnapshot): boole
   );
 }
 
+const DEFAULT_MCP_STATUS: McpServerStatus = {
+  enabled: false,
+  port: 47821,
+  readOnly: true,
+  running: false,
+  url: "http://127.0.0.1:47821/mcp",
+  lastError: null,
+};
+
+export function buildMcpSetupPrompt(port: number): string {
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const mcpUrl = `${baseUrl}/mcp`;
+  const skillUrl = `${baseUrl}/skills/oficina-mcp/SKILL.md`;
+  const toolsUrl = `${baseUrl}/skills/oficina-mcp/references/tools.md`;
+
+  const configJson = JSON.stringify(
+    {
+      mcpServers: {
+        oficina: {
+          url: mcpUrl,
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  return [
+    "Configure o servidor MCP da Oficina (Streamable HTTP) na sua configuração de MCP (ex.: mcp_config.json):",
+    "",
+    "```json",
+    configJson,
+    "```",
+    "",
+    "Antes de operar o sistema, leia as skills públicas servidas pelo próprio aplicativo para entender todas as ferramentas, regras de negócio (valores em centavos, busca antes de criar, Read-Modify-Write e confirmações) e tratamento de erros:",
+    `- Skill principal (obrigatória): ${skillUrl}`,
+    `- Referência completa das ferramentas: ${toolsUrl}`,
+    "",
+    "Se preferir, salve esses arquivos localmente na sua pasta de skills. O aplicativo desktop Oficina precisa permanecer aberto com o servidor MCP ativado (e com o modo somente leitura desmarcado caso precise criar ou editar registros).",
+  ].join("\n");
+}
+
 export function WorkshopSettingsModal({
   open,
   settings,
@@ -80,6 +128,9 @@ export function WorkshopSettingsModal({
 }: WorkshopSettingsModalProps) {
   const { showToast } = useToast();
   const apiKeyInputId = useId();
+  const mcpPortInputId = useId();
+  const mcpEnabledInputId = useId();
+  const mcpReadOnlyInputId = useId();
   const [legalName, setLegalName] = useState(settings.legalName);
   const [tradeName, setTradeName] = useState(settings.tradeName ?? "");
   const [cnpj, setCnpj] = useState(settings.cnpj);
@@ -89,6 +140,16 @@ export function WorkshopSettingsModal({
   const [simplesApiKey, setSimplesApiKeyValue] = useState("");
   const [initialSimplesApiKey, setInitialSimplesApiKey] = useState("");
   const [showApiKey, setShowApiKey] = useState(false);
+  const [mcpStatus, setMcpStatus] = useState<McpServerStatus>(DEFAULT_MCP_STATUS);
+  const [mcpEnabled, setMcpEnabled] = useState(false);
+  const [mcpPort, setMcpPort] = useState("47821");
+  const [mcpReadOnly, setMcpReadOnly] = useState(true);
+  const [initialMcpSnapshot, setInitialMcpSnapshot] = useState({
+    enabled: false,
+    port: "47821",
+    readOnly: true,
+  });
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [balanceState, setBalanceState] = useState<
     | { status: "idle" }
     | { status: "loading" }
@@ -105,7 +166,9 @@ export function WorkshopSettingsModal({
   const wasOpenRef = useRef(false);
   const isMountedRef = useRef(true);
   const apiKeyRequestIdRef = useRef(0);
+  const mcpRequestIdRef = useRef(0);
   const balanceRequestIdRef = useRef(0);
+  const copyTimerRef = useRef<number | null>(null);
 
   const loadBalance = useCallback(async (overrideKey?: string | null) => {
     const requestId = ++balanceRequestIdRef.current;
@@ -139,6 +202,9 @@ export function WorkshopSettingsModal({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
     };
   }, []);
 
@@ -154,6 +220,12 @@ export function WorkshopSettingsModal({
       setSimplesApiKeyValue("");
       setInitialSimplesApiKey("");
       setShowApiKey(false);
+      setMcpStatus(DEFAULT_MCP_STATUS);
+      setMcpEnabled(false);
+      setMcpPort("47821");
+      setMcpReadOnly(true);
+      setInitialMcpSnapshot({ enabled: false, port: "47821", readOnly: true });
+      setCopiedPrompt(false);
       setBalanceState({ status: "idle" });
       balanceRequestIdRef.current += 1;
       setInitialBaseline(normalizeSnapshot(snapshot));
@@ -177,6 +249,27 @@ export function WorkshopSettingsModal({
         .catch(() => {
           // Keep empty field if config key cannot be read
         });
+
+      const mcpReqId = ++mcpRequestIdRef.current;
+      void getMcpServerStatus()
+        .then((loadedStatus) => {
+          if (!isMountedRef.current || mcpRequestIdRef.current !== mcpReqId || !loadedStatus) {
+            return;
+          }
+          const portStr = String(loadedStatus.port);
+          setMcpStatus(loadedStatus);
+          setMcpEnabled(loadedStatus.enabled);
+          setMcpPort(portStr);
+          setMcpReadOnly(loadedStatus.readOnly);
+          setInitialMcpSnapshot({
+            enabled: loadedStatus.enabled,
+            port: portStr,
+            readOnly: loadedStatus.readOnly,
+          });
+        })
+        .catch(() => {
+          // Keep default MCP state if status cannot be read
+        });
     }
     wasOpenRef.current = open;
   }, [open, settings, loadBalance]);
@@ -191,7 +284,11 @@ export function WorkshopSettingsModal({
   });
   const workshopDirty = !snapshotsEqual(currentNormalized, initialBaseline);
   const apiKeyDirty = simplesApiKey.trim() !== initialSimplesApiKey.trim();
-  const isDirty = workshopDirty || apiKeyDirty;
+  const mcpDirty =
+    mcpEnabled !== initialMcpSnapshot.enabled ||
+    mcpPort.trim() !== initialMcpSnapshot.port ||
+    mcpReadOnly !== initialMcpSnapshot.readOnly;
+  const isDirty = workshopDirty || apiKeyDirty || mcpDirty;
 
   function clearFieldError(field: string) {
     setConfirmDiscard(false);
@@ -216,6 +313,36 @@ export function WorkshopSettingsModal({
     onClose();
   }
 
+  function parseMcpPortInput(): number | null {
+    const trimmed = mcpPort.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      return null;
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) {
+      return null;
+    }
+    return parsed;
+  }
+
+  async function handleCopyPrompt(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedPrompt(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedPrompt(false);
+      }, 2000);
+    } catch {
+      showToast({
+        message: "Não foi possível copiar para a área de transferência.",
+        variant: "error",
+      });
+    }
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (saving) {
@@ -231,22 +358,47 @@ export function WorkshopSettingsModal({
     const trimmedPhone = phone.trim();
     const trimmedEmail = email.trim();
     const trimmedApiKey = simplesApiKey.trim();
+    const parsedMcpPort = parseMcpPortInput();
 
-    if (!workshopDirty && apiKeyDirty && !trimmedLegalName) {
+    if ((mcpDirty || mcpEnabled) && parsedMcpPort === null) {
+      nextErrors.mcpPort = "A porta do servidor MCP deve estar entre 1024 e 65535.";
+    }
+
+    if (!workshopDirty && (apiKeyDirty || mcpDirty) && !trimmedLegalName) {
+      if (Object.keys(nextErrors).length > 0) {
+        setFieldErrors(nextErrors);
+        return;
+      }
       setSaving(true);
       try {
-        await setSimplesApiKey(trimmedApiKey || null);
+        if (apiKeyDirty) {
+          await setSimplesApiKey(trimmedApiKey || null);
+        }
+        if (mcpDirty && parsedMcpPort !== null) {
+          const updatedMcp = await updateMcpSettings({
+            enabled: mcpEnabled,
+            port: parsedMcpPort,
+            readOnly: mcpReadOnly,
+          });
+          setMcpStatus(updatedMcp);
+        }
         showToast({
-          message: "Chave da integração salva com sucesso.",
+          message: mcpDirty
+            ? "Configurações de integração salvas com sucesso."
+            : "Chave da integração salva com sucesso.",
           variant: "success",
         });
         onClose();
       } catch (error) {
-        setErrorMessage(
-          error instanceof AppError
-            ? error.message
-            : "Não foi possível salvar a chave da integração.",
-        );
+        if (error instanceof AppError && error.field === "port") {
+          setFieldErrors({ mcpPort: error.message });
+        } else {
+          setErrorMessage(
+            error instanceof AppError
+              ? error.message
+              : "Não foi possível salvar as configurações de integração.",
+          );
+        }
       } finally {
         setSaving(false);
       }
@@ -290,6 +442,14 @@ export function WorkshopSettingsModal({
       if (apiKeyDirty) {
         await setSimplesApiKey(trimmedApiKey || null);
       }
+      if (mcpDirty && parsedMcpPort !== null) {
+        const updatedMcp = await updateMcpSettings({
+          enabled: mcpEnabled,
+          port: parsedMcpPort,
+          readOnly: mcpReadOnly,
+        });
+        setMcpStatus(updatedMcp);
+      }
       showToast({
         message: "Configurações da mecânica salvas com sucesso.",
         variant: "success",
@@ -297,7 +457,9 @@ export function WorkshopSettingsModal({
       onClose();
     } catch (error) {
       if (error instanceof AppError) {
-        if (error.field) {
+        if (error.field === "port") {
+          setFieldErrors({ mcpPort: error.message });
+        } else if (error.field) {
           setFieldErrors({ [error.field]: error.message });
         } else {
           setErrorMessage(error.message);
@@ -583,6 +745,132 @@ export function WorkshopSettingsModal({
               </button>
             </div>
           ) : null}
+        </div>
+
+        <div className="space-y-3 border-t border-slate-200 pt-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Integração IA (MCP)</h3>
+              <p className="text-xs text-slate-600">
+                Servidor local Streamable HTTP (127.0.0.1) para conectar agentes de IA com segurança
+                enquanto o aplicativo estiver aberto.
+              </p>
+            </div>
+            <span
+              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                mcpStatus.lastError
+                  ? "bg-red-100 text-red-800"
+                  : mcpStatus.running
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-slate-100 text-slate-700"
+              }`}
+            >
+              {mcpStatus.lastError ? "Erro" : mcpStatus.running ? "Ativo" : "Inativo"}
+            </span>
+          </div>
+
+          {mcpStatus.lastError ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+              <span>{mcpStatus.lastError}</span>
+            </div>
+          ) : null}
+
+          <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+            <label
+              htmlFor={mcpEnabledInputId}
+              className="flex cursor-pointer items-start gap-2.5 text-sm text-slate-800"
+            >
+              <input
+                id={mcpEnabledInputId}
+                type="checkbox"
+                checked={mcpEnabled}
+                onChange={(e) => {
+                  setMcpEnabled(e.target.checked);
+                  setConfirmDiscard(false);
+                  clearFieldError("mcpPort");
+                }}
+                disabled={saving}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>
+                <span className="font-medium text-slate-900">Ativar servidor MCP local</span>
+                <span className="block text-xs text-slate-600">
+                  Inicia automaticamente junto com o aplicativo na porta configurada abaixo.
+                </span>
+              </span>
+            </label>
+
+            <label
+              htmlFor={mcpReadOnlyInputId}
+              className="flex cursor-pointer items-start gap-2.5 text-sm text-slate-800"
+            >
+              <input
+                id={mcpReadOnlyInputId}
+                type="checkbox"
+                checked={mcpReadOnly}
+                onChange={(e) => {
+                  setMcpReadOnly(e.target.checked);
+                  setConfirmDiscard(false);
+                }}
+                disabled={saving}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>
+                <span className="font-medium text-slate-900">Modo somente leitura</span>
+                <span className="block text-xs text-slate-600">
+                  Quando ativo, o agente pode apenas consultar dados (sem criar, editar ou arquivar
+                  registros).
+                </span>
+              </span>
+            </label>
+          </div>
+
+          {(() => {
+            const previewPort = parseMcpPortInput() ?? mcpStatus.port;
+            const previewUrl = `http://127.0.0.1:${previewPort}/mcp`;
+            return (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
+                <Input
+                  id={mcpPortInputId}
+                  label="Porta local"
+                  type="number"
+                  min={1024}
+                  max={65535}
+                  value={mcpPort}
+                  onChange={(e) => {
+                    setMcpPort(e.target.value);
+                    clearFieldError("mcpPort");
+                  }}
+                  error={fieldErrors.mcpPort}
+                  hint={`Endpoint: ${previewUrl}`}
+                  disabled={saving}
+                />
+
+                <div className="flex flex-wrap items-center gap-2 sm:pb-6">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    icon={
+                      copiedPrompt ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )
+                    }
+                    disabled={saving}
+                    onClick={() => void handleCopyPrompt(buildMcpSetupPrompt(previewPort))}
+                  >
+                    {copiedPrompt ? "Prompt copiado!" : "Copiar prompt para configuração"}
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </form>
     </Modal>

@@ -17,3 +17,25 @@ export interface UpdateWorkshopSettingsInput {
   phone: string;
   email: string | null;
 }
+
+export interface McpServerStatus {
+  enabled: boolean;
+  port: number;
+  readOnly: boolean;
+  running: boolean;
+  url: string;
+  lastError: string | null;
+}
+
+export interface UpdateMcpSettingsInput {
+  enabled: boolean;
+  port: number;
+  readOnly: boolean;
+}
+
+export interface DataChangedEvent {
+  entity: string;
+  action: string;
+  entityId: number | null;
+  source: string;
+}
