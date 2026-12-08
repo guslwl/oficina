@@ -4,6 +4,7 @@ pub mod db;
 pub mod error;
 pub mod mcp;
 pub mod models;
+pub mod portal;
 pub mod simples_api;
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -14,6 +15,7 @@ use tauri::{Emitter, Manager};
 use crate::error::{AppError, AppResult};
 use crate::mcp::server::McpServerState;
 use crate::models::mcp::DataChangedEvent;
+use crate::portal::server::PortalServerState;
 
 #[derive(Clone)]
 pub struct DbState(Arc<Mutex<Connection>>);
@@ -58,14 +60,17 @@ pub fn run() {
                 lookup_state.clone(),
                 notifier,
             );
+            let portal_state = PortalServerState::new(db_state.clone(), config_state.clone());
 
             app.manage(db_state);
             app.manage(config_state);
             app.manage(lookup_state);
             app.manage(mcp_state.clone());
+            app.manage(portal_state.clone());
 
             tauri::async_runtime::spawn(async move {
                 mcp_state.start_if_enabled().await;
+                portal_state.start_if_enabled().await;
             });
 
             Ok(())
@@ -86,6 +91,8 @@ pub fn run() {
             commands::settings::get_integration_balance,
             commands::settings::get_mcp_server_status,
             commands::settings::update_mcp_settings,
+            commands::settings::get_portal_server_status,
+            commands::settings::update_portal_settings,
             commands::clients::list_clients,
             commands::clients::get_client,
             commands::clients::create_client,

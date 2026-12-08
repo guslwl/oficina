@@ -33,6 +33,21 @@ export interface UpdateMcpSettingsInput {
   readOnly: boolean;
 }
 
+export interface PortalServerStatus {
+  enabled: boolean;
+  port: number;
+  running: boolean;
+  url: string;
+  hasPassword: boolean;
+  lastError: string | null;
+}
+
+export interface UpdatePortalSettingsInput {
+  enabled: boolean;
+  port: number;
+  password?: string | null;
+}
+
 export interface DataChangedEvent {
   entity: string;
   action: string;

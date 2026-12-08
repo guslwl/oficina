@@ -2,6 +2,7 @@ pub mod client;
 pub mod dashboard;
 pub mod database;
 pub mod mcp;
+pub mod portal;
 pub mod service_order;
 pub mod settings;
 pub mod vehicle;

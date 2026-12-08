@@ -9,6 +9,8 @@ use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::models::database::{DatabaseStatus, RecentDatabaseEntry};
 use crate::models::mcp::{DEFAULT_MCP_PORT, MIN_MCP_PORT, McpConfig};
+use crate::models::normalize_optional_text;
+use crate::models::portal::{DEFAULT_PORTAL_PORT, MIN_PORTAL_PORT, PortalConfig};
 
 pub const CONFIG_FILE_NAME: &str = "app-config.json";
 pub const DEFAULT_DB_FILE_NAME: &str = "oficina.db";
@@ -32,6 +34,8 @@ pub struct AppConfig {
     pub simples_api_key: Option<String>,
     #[serde(default)]
     pub mcp: McpConfig,
+    #[serde(default)]
+    pub portal: PortalConfig,
 }
 
 impl Default for AppConfig {
@@ -42,6 +46,7 @@ impl Default for AppConfig {
             recent_databases: Vec::new(),
             simples_api_key: None,
             mcp: McpConfig::default(),
+            portal: PortalConfig::default(),
         }
     }
 }
@@ -189,6 +194,18 @@ pub fn load_app_config(config_path: &Path) -> (AppConfig, Option<String>) {
     });
     if parsed.mcp.port < MIN_MCP_PORT {
         parsed.mcp.port = DEFAULT_MCP_PORT;
+    }
+    if parsed.portal.port < MIN_PORTAL_PORT {
+        parsed.portal.port = DEFAULT_PORTAL_PORT;
+    }
+    parsed.portal.access_password_hash =
+        normalize_optional_text(parsed.portal.access_password_hash);
+    parsed.portal.access_password_salt =
+        normalize_optional_text(parsed.portal.access_password_salt);
+    if parsed.portal.access_password_hash.is_none() || parsed.portal.access_password_salt.is_none()
+    {
+        parsed.portal.access_password_hash = None;
+        parsed.portal.access_password_salt = None;
     }
 
     (parsed, None)
@@ -502,6 +519,20 @@ impl DatabaseConfigState {
         runtime.config = next_config;
         Ok(next)
     }
+
+    pub fn portal_config(&self) -> AppResult<PortalConfig> {
+        let runtime = self.lock_runtime()?;
+        Ok(runtime.config.portal.clone())
+    }
+
+    pub fn set_portal_config(&self, next: PortalConfig) -> AppResult<PortalConfig> {
+        let mut runtime = self.lock_runtime()?;
+        let mut next_config = runtime.config.clone();
+        next_config.portal = next.clone();
+        save_app_config(&runtime.config_path, &next_config)?;
+        runtime.config = next_config;
+        Ok(next)
+    }
 }
 
 fn build_next_config(
@@ -519,6 +550,7 @@ fn build_next_config(
             ),
             simples_api_key: runtime.config.simples_api_key.clone(),
             mcp: runtime.config.mcp.clone(),
+            portal: runtime.config.portal.clone(),
         }
     } else {
         AppConfig {
@@ -531,6 +563,7 @@ fn build_next_config(
             ),
             simples_api_key: runtime.config.simples_api_key.clone(),
             mcp: runtime.config.mcp.clone(),
+            portal: runtime.config.portal.clone(),
         }
     }
 }
@@ -583,6 +616,7 @@ mod tests {
             recent_databases: normalize_recent_list(with_duplicates, None),
             simples_api_key: None,
             mcp: McpConfig::default(),
+            portal: PortalConfig::default(),
         };
         save_app_config(&config_path, &config)?;
 
@@ -831,6 +865,57 @@ mod tests {
         let (sanitized_cfg, warn) = load_app_config(&config_path);
         assert!(warn.is_none());
         assert_eq!(sanitized_cfg.mcp.port, DEFAULT_MCP_PORT);
+
+        Ok(())
+    }
+
+    #[test]
+    fn portal_config_persists_sanitizes_and_survives_database_switch() -> TestResult {
+        let data_dir = tempfile::tempdir()?;
+        let external_dir = tempfile::tempdir()?;
+
+        let (config_state, conn) = DatabaseConfigState::init_from_data_dir(data_dir.path())?;
+        let db_state = DbState::new(conn);
+
+        let initial = config_state.portal_config()?;
+        assert_eq!(initial, PortalConfig::default());
+        assert!(!initial.enabled);
+        assert_eq!(initial.port, DEFAULT_PORTAL_PORT);
+        assert!(!initial.has_password());
+
+        let updated = PortalConfig {
+            enabled: true,
+            port: 49002,
+            access_password_hash: Some("deadbeef".to_string()),
+            access_password_salt: Some("cafebabe".to_string()),
+        };
+        config_state.set_portal_config(updated.clone())?;
+        assert_eq!(config_state.portal_config()?, updated);
+
+        let filial_path = external_dir.path().join("filial-portal.db");
+        config_state.create_and_switch(&db_state, &filial_path.to_string_lossy())?;
+        assert_eq!(config_state.portal_config()?, updated);
+
+        config_state.reset_to_default(&db_state)?;
+        assert_eq!(config_state.portal_config()?, updated);
+
+        drop(db_state);
+        drop(config_state);
+
+        let (reloaded_config, _conn) = DatabaseConfigState::init_from_data_dir(data_dir.path())?;
+        assert_eq!(reloaded_config.portal_config()?, updated);
+
+        // Ports below MIN_PORTAL_PORT and partial/blank password pairs are sanitized on load
+        let config_path = data_dir.path().join(CONFIG_FILE_NAME);
+        std::fs::write(
+            &config_path,
+            r#"{"version":1,"portal":{"enabled":true,"port":80,"accessPasswordHash":"abc","accessPasswordSalt":"   "}}"#,
+        )?;
+        let (sanitized_cfg, warn) = load_app_config(&config_path);
+        assert!(warn.is_none());
+        assert_eq!(sanitized_cfg.portal.port, DEFAULT_PORTAL_PORT);
+        assert_eq!(sanitized_cfg.portal.access_password_hash, None);
+        assert_eq!(sanitized_cfg.portal.access_password_salt, None);
 
         Ok(())
     }

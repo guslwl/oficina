@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.portal-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.portal-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

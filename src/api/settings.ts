@@ -1,6 +1,8 @@
 import type {
   McpServerStatus,
+  PortalServerStatus,
   UpdateMcpSettingsInput,
+  UpdatePortalSettingsInput,
   UpdateWorkshopSettingsInput,
   WorkshopSettings,
 } from "../types/settings";
@@ -39,4 +41,14 @@ export function getMcpServerStatus(): Promise<McpServerStatus | null> {
 
 export function updateMcpSettings(input: UpdateMcpSettingsInput): Promise<McpServerStatus> {
   return invokeCommand<McpServerStatus>("update_mcp_settings", { input });
+}
+
+export function getPortalServerStatus(): Promise<PortalServerStatus | null> {
+  return invokeCommand<PortalServerStatus | null>("get_portal_server_status");
+}
+
+export function updatePortalSettings(
+  input: UpdatePortalSettingsInput,
+): Promise<PortalServerStatus> {
+  return invokeCommand<PortalServerStatus>("update_portal_settings", { input });
 }

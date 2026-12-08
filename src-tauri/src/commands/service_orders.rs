@@ -10,6 +10,7 @@ use crate::commands::clients::row_to_client;
 use crate::commands::like_pattern;
 use crate::commands::vehicles::row_to_vehicle;
 use crate::error::{AppError, AppResult};
+use crate::models::portal::PortalServiceOrderListResponse;
 use crate::models::service_order::{
     CreateServiceOrderInput, ServiceHistoryPartSuggestion, ServiceHistorySuggestion,
     ServiceHistoryVehicleMatch, ServiceOrder, ServiceOrderDetail, ServiceOrderItem,
@@ -176,6 +177,65 @@ fn append_service_order_search_filter(
     );
 }
 
+fn map_raw_list_row(row: &Row<'_>) -> rusqlite::Result<RawListRow> {
+    let status_str: String = row.get(7)?;
+    Ok(RawListRow {
+        id: row.get(0)?,
+        vehicle_id: row.get(1)?,
+        vehicle_plate: row.get(2)?,
+        vehicle_brand: row.get(3)?,
+        vehicle_model: row.get(4)?,
+        client_id: row.get(5)?,
+        client_name: row.get(6)?,
+        status: parse_status(&status_str)?,
+        description: row.get(8)?,
+        discount_cents: row.get(9)?,
+        opened_at: row.get(10)?,
+        due_at: row.get(11)?,
+        completed_at: row.get(12)?,
+        updated_at: row.get(13)?,
+        archived_at: row.get(14)?,
+    })
+}
+
+fn hydrate_list_items(
+    conn: &Connection,
+    raw_orders: Vec<RawListRow>,
+) -> AppResult<Vec<ServiceOrderListItem>> {
+    if raw_orders.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let order_ids: Vec<i64> = raw_orders.iter().map(|o| o.id).collect();
+    let items_by_order = load_items_by_order(conn, &order_ids)?;
+
+    let mut result = Vec::with_capacity(raw_orders.len());
+    for raw in raw_orders {
+        let items = items_by_order.get(&raw.id).map_or(&[][..], Vec::as_slice);
+        let totals = compute_service_order_totals(items, raw.discount_cents)?;
+        result.push(ServiceOrderListItem {
+            id: raw.id,
+            vehicle_id: raw.vehicle_id,
+            vehicle_plate: raw.vehicle_plate,
+            vehicle_brand: raw.vehicle_brand,
+            vehicle_model: raw.vehicle_model,
+            client_id: raw.client_id,
+            client_name: raw.client_name,
+            status: raw.status,
+            description: raw.description,
+            discount_cents: raw.discount_cents,
+            total_cents: totals.total_cents,
+            opened_at: raw.opened_at,
+            due_at: raw.due_at,
+            completed_at: raw.completed_at,
+            updated_at: raw.updated_at,
+            archived_at: raw.archived_at,
+        });
+    }
+
+    Ok(result)
+}
+
 pub(crate) fn fetch_list_items_with_query(
     conn: &Connection,
     status: Option<ServiceOrderStatus>,
@@ -219,64 +279,128 @@ pub(crate) fn fetch_list_items_with_query(
     }
 
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(rusqlite::params_from_iter(bound.iter()), |row| {
-        let status_str: String = row.get(7)?;
-        Ok(RawListRow {
-            id: row.get(0)?,
-            vehicle_id: row.get(1)?,
-            vehicle_plate: row.get(2)?,
-            vehicle_brand: row.get(3)?,
-            vehicle_model: row.get(4)?,
-            client_id: row.get(5)?,
-            client_name: row.get(6)?,
-            status: parse_status(&status_str)?,
-            description: row.get(8)?,
-            discount_cents: row.get(9)?,
-            opened_at: row.get(10)?,
-            due_at: row.get(11)?,
-            completed_at: row.get(12)?,
-            updated_at: row.get(13)?,
-            archived_at: row.get(14)?,
-        })
-    })?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(bound.iter()), map_raw_list_row)?;
 
     let mut raw_orders = Vec::new();
     for row in rows {
         raw_orders.push(row?);
     }
 
-    if raw_orders.is_empty() {
-        return Ok(Vec::new());
+    hydrate_list_items(conn, raw_orders)
+}
+
+pub fn list_portal_service_orders_db(
+    conn: &Connection,
+    status: Option<ServiceOrderStatus>,
+    search: Option<String>,
+    page: u32,
+    limit: u32,
+    include_archived: bool,
+) -> AppResult<PortalServiceOrderListResponse> {
+    let clamped_limit = limit.clamp(1, 50);
+    let requested_page = page.max(1);
+    let trimmed_search = search
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let base_where = if include_archived {
+        "WHERE 1 = 1"
+    } else {
+        "WHERE so.archived_at IS NULL AND v.archived_at IS NULL AND c.archived_at IS NULL"
+    };
+
+    let mut filter_sql = String::new();
+    let mut bound: Vec<rusqlite::types::Value> = Vec::new();
+    if let Some(st) = status {
+        bound.push(st.as_str().to_string().into());
+        let _ = write!(filter_sql, " AND so.status = ?{}", bound.len());
+    }
+    if let Some(term) = trimmed_search {
+        append_service_order_search_filter(&mut filter_sql, &mut bound, &term);
     }
 
-    let order_ids: Vec<i64> = raw_orders.iter().map(|o| o.id).collect();
-    let items_by_order = load_items_by_order(conn, &order_ids)?;
+    let count_sql = format!(
+        "SELECT COUNT(*)
+         FROM service_orders so
+         JOIN vehicles v ON v.id = so.vehicle_id
+         JOIN clients c ON c.id = v.client_id
+         {base_where}{filter_sql}"
+    );
+    let total_i64: i64 = conn.query_row(
+        &count_sql,
+        rusqlite::params_from_iter(bound.iter()),
+        |row| row.get(0),
+    )?;
+    let total = usize::try_from(total_i64.max(0)).unwrap_or(usize::MAX);
 
-    let mut result = Vec::with_capacity(raw_orders.len());
-    for raw in raw_orders {
-        let items = items_by_order.get(&raw.id).map_or(&[][..], Vec::as_slice);
-        let totals = compute_service_order_totals(items, raw.discount_cents)?;
-        result.push(ServiceOrderListItem {
-            id: raw.id,
-            vehicle_id: raw.vehicle_id,
-            vehicle_plate: raw.vehicle_plate,
-            vehicle_brand: raw.vehicle_brand,
-            vehicle_model: raw.vehicle_model,
-            client_id: raw.client_id,
-            client_name: raw.client_name,
-            status: raw.status,
-            description: raw.description,
-            discount_cents: raw.discount_cents,
-            total_cents: totals.total_cents,
-            opened_at: raw.opened_at,
-            due_at: raw.due_at,
-            completed_at: raw.completed_at,
-            updated_at: raw.updated_at,
-            archived_at: raw.archived_at,
+    let total_pages = if total == 0 {
+        0
+    } else {
+        u32::try_from(total)
+            .unwrap_or(u32::MAX)
+            .div_ceil(clamped_limit)
+    };
+    let effective_page = if total_pages == 0 {
+        1
+    } else {
+        requested_page.clamp(1, total_pages)
+    };
+    let has_prev_page = effective_page > 1 && total_pages > 0;
+    let has_next_page = effective_page < total_pages;
+
+    if total == 0 {
+        return Ok(PortalServiceOrderListResponse {
+            items: Vec::new(),
+            total: 0,
+            page: effective_page,
+            limit: clamped_limit,
+            total_pages,
+            has_next_page,
+            has_prev_page,
         });
     }
 
-    Ok(result)
+    let offset = i64::from(effective_page - 1) * i64::from(clamped_limit);
+    let mut data_bound = bound;
+    data_bound.push(i64::from(clamped_limit).into());
+    let limit_idx = data_bound.len();
+    data_bound.push(offset.into());
+    let offset_idx = data_bound.len();
+
+    let data_sql = format!(
+        "SELECT so.id, so.vehicle_id, v.plate, v.brand, v.model,
+                c.id, c.name, so.status, so.description, so.discount_cents,
+                so.opened_at, so.due_at, so.completed_at, so.updated_at, so.archived_at
+         FROM service_orders so
+         JOIN vehicles v ON v.id = so.vehicle_id
+         JOIN clients c ON c.id = v.client_id
+         {base_where}{filter_sql}
+         ORDER BY so.id DESC
+         LIMIT ?{limit_idx} OFFSET ?{offset_idx}"
+    );
+
+    let mut stmt = conn.prepare(&data_sql)?;
+    let rows = stmt.query_map(
+        rusqlite::params_from_iter(data_bound.iter()),
+        map_raw_list_row,
+    )?;
+
+    let mut raw_orders = Vec::new();
+    for row in rows {
+        raw_orders.push(row?);
+    }
+
+    let items = hydrate_list_items(conn, raw_orders)?;
+
+    Ok(PortalServiceOrderListResponse {
+        items,
+        total,
+        page: effective_page,
+        limit: clamped_limit,
+        total_pages,
+        has_next_page,
+        has_prev_page,
+    })
 }
 
 pub fn list_service_orders_filtered_db(
