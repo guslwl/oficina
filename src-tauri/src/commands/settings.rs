@@ -2,8 +2,10 @@ use rusqlite::Connection;
 use tauri::State;
 
 use crate::DbState;
+use crate::config::DatabaseConfigState;
 use crate::error::AppResult;
 use crate::models::settings::{UpdateWorkshopSettingsInput, WorkshopSettings};
+use crate::simples_api::{IntegrationBalanceResult, PlateLookupState};
 
 pub fn get_workshop_settings_db(conn: &Connection) -> AppResult<WorkshopSettings> {
     let settings = conn.query_row(
@@ -70,6 +72,30 @@ pub fn update_workshop_settings(
 ) -> AppResult<WorkshopSettings> {
     let conn = state.conn()?;
     update_workshop_settings_db(&conn, input)
+}
+
+#[tauri::command]
+pub fn get_simples_api_key(
+    config_state: State<'_, DatabaseConfigState>,
+) -> AppResult<Option<String>> {
+    config_state.simples_api_key()
+}
+
+#[tauri::command]
+pub fn set_simples_api_key(
+    config_state: State<'_, DatabaseConfigState>,
+    api_key: Option<String>,
+) -> AppResult<Option<String>> {
+    config_state.set_simples_api_key(api_key)
+}
+
+#[tauri::command]
+pub async fn get_integration_balance(
+    config_state: State<'_, DatabaseConfigState>,
+    lookup_state: State<'_, PlateLookupState>,
+    api_key: Option<String>,
+) -> AppResult<IntegrationBalanceResult> {
+    lookup_state.get_balance(&config_state, api_key).await
 }
 
 #[cfg(test)]
