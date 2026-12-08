@@ -1,4 +1,4 @@
-import type { Vehicle, VehicleInput, VehicleWithClient } from "../types/vehicle";
+import type { PlateLookupResult, Vehicle, VehicleInput, VehicleWithClient } from "../types/vehicle";
 import { invokeCommand } from "./client";
 
 export interface ListVehiclesParams {
@@ -33,4 +33,8 @@ export function archiveVehicle(id: number): Promise<void> {
 
 export function unarchiveVehicle(id: number): Promise<Vehicle> {
   return invokeCommand<Vehicle>("unarchive_vehicle", { id });
+}
+
+export function lookupVehicleByPlate(plate: string): Promise<PlateLookupResult | null> {
+  return invokeCommand<PlateLookupResult | null>("lookup_vehicle_by_plate", { plate });
 }

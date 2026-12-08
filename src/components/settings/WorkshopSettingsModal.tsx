@@ -1,7 +1,14 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import { updateWorkshopSettings } from "../../api/settings";
+import { AlertTriangle, Eye, EyeOff, Loader2, RefreshCw } from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  getIntegrationBalance,
+  getSimplesApiKey,
+  setSimplesApiKey,
+  updateWorkshopSettings,
+} from "../../api/settings";
 import { AppError } from "../../types/error";
 import type { UpdateWorkshopSettingsInput, WorkshopSettings } from "../../types/settings";
+import type { IntegrationBalance } from "../../types/vehicle";
 import {
   formatCpfCnpj,
   formatPhone,
@@ -10,6 +17,7 @@ import {
   isValidPhone,
   toOptionalTrimmed,
 } from "../../utils/format";
+import { formatCurrencyCents } from "../../utils/money";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Modal } from "../ui/Modal";
@@ -71,12 +79,22 @@ export function WorkshopSettingsModal({
   onSaved,
 }: WorkshopSettingsModalProps) {
   const { showToast } = useToast();
+  const apiKeyInputId = useId();
   const [legalName, setLegalName] = useState(settings.legalName);
   const [tradeName, setTradeName] = useState(settings.tradeName ?? "");
   const [cnpj, setCnpj] = useState(settings.cnpj);
   const [address, setAddress] = useState(settings.address);
   const [phone, setPhone] = useState(settings.phone);
   const [email, setEmail] = useState(settings.email ?? "");
+  const [simplesApiKey, setSimplesApiKeyValue] = useState("");
+  const [initialSimplesApiKey, setInitialSimplesApiKey] = useState("");
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [balanceState, setBalanceState] = useState<
+    | { status: "idle" }
+    | { status: "loading" }
+    | { status: "ok"; balance: IntegrationBalance }
+    | { status: "error"; message: string }
+  >({ status: "idle" });
   const [initialBaseline, setInitialBaseline] = useState<WorkshopFormSnapshot>(() =>
     normalizeSnapshot(settingsToSnapshot(settings)),
   );
@@ -85,6 +103,44 @@ export function WorkshopSettingsModal({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const wasOpenRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const apiKeyRequestIdRef = useRef(0);
+  const balanceRequestIdRef = useRef(0);
+
+  const loadBalance = useCallback(async (overrideKey?: string | null) => {
+    const requestId = ++balanceRequestIdRef.current;
+    setBalanceState({ status: "loading" });
+
+    try {
+      const res = await getIntegrationBalance(overrideKey);
+      if (!isMountedRef.current || balanceRequestIdRef.current !== requestId) {
+        return;
+      }
+      if (!res || res.status === "not_configured") {
+        setBalanceState({ status: "idle" });
+        return;
+      }
+      setBalanceState({ status: "ok", balance: res });
+    } catch (error) {
+      if (!isMountedRef.current || balanceRequestIdRef.current !== requestId) {
+        return;
+      }
+      setBalanceState({
+        status: "error",
+        message:
+          error instanceof AppError
+            ? error.message
+            : "Não foi possível consultar o saldo da integração.",
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
@@ -95,13 +151,35 @@ export function WorkshopSettingsModal({
       setAddress(snapshot.address);
       setPhone(snapshot.phone);
       setEmail(snapshot.email);
+      setSimplesApiKeyValue("");
+      setInitialSimplesApiKey("");
+      setShowApiKey(false);
+      setBalanceState({ status: "idle" });
+      balanceRequestIdRef.current += 1;
       setInitialBaseline(normalizeSnapshot(snapshot));
       setErrorMessage(null);
       setFieldErrors({});
       setConfirmDiscard(false);
+
+      const requestId = ++apiKeyRequestIdRef.current;
+      void getSimplesApiKey()
+        .then((loadedKey) => {
+          if (!isMountedRef.current || apiKeyRequestIdRef.current !== requestId) {
+            return;
+          }
+          const normalized = typeof loadedKey === "string" ? loadedKey : "";
+          setSimplesApiKeyValue(normalized);
+          setInitialSimplesApiKey(normalized);
+          if (normalized.trim().length > 0) {
+            void loadBalance();
+          }
+        })
+        .catch(() => {
+          // Keep empty field if config key cannot be read
+        });
     }
     wasOpenRef.current = open;
-  }, [open, settings]);
+  }, [open, settings, loadBalance]);
 
   const currentNormalized = normalizeSnapshot({
     legalName,
@@ -111,7 +189,9 @@ export function WorkshopSettingsModal({
     phone,
     email,
   });
-  const isDirty = !snapshotsEqual(currentNormalized, initialBaseline);
+  const workshopDirty = !snapshotsEqual(currentNormalized, initialBaseline);
+  const apiKeyDirty = simplesApiKey.trim() !== initialSimplesApiKey.trim();
+  const isDirty = workshopDirty || apiKeyDirty;
 
   function clearFieldError(field: string) {
     setConfirmDiscard(false);
@@ -150,6 +230,28 @@ export function WorkshopSettingsModal({
     const trimmedCnpj = cnpj.trim();
     const trimmedPhone = phone.trim();
     const trimmedEmail = email.trim();
+    const trimmedApiKey = simplesApiKey.trim();
+
+    if (!workshopDirty && apiKeyDirty && !trimmedLegalName) {
+      setSaving(true);
+      try {
+        await setSimplesApiKey(trimmedApiKey || null);
+        showToast({
+          message: "Chave da integração salva com sucesso.",
+          variant: "success",
+        });
+        onClose();
+      } catch (error) {
+        setErrorMessage(
+          error instanceof AppError
+            ? error.message
+            : "Não foi possível salvar a chave da integração.",
+        );
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
 
     if (!trimmedLegalName) {
       nextErrors.legalName = "Razão Social é obrigatória.";
@@ -185,6 +287,9 @@ export function WorkshopSettingsModal({
     try {
       const updated = await updateWorkshopSettings(input);
       onSaved(updated);
+      if (apiKeyDirty) {
+        await setSimplesApiKey(trimmedApiKey || null);
+      }
       showToast({
         message: "Configurações da mecânica salvas com sucesso.",
         variant: "success",
@@ -354,6 +459,130 @@ export function WorkshopSettingsModal({
             error={fieldErrors.email}
             disabled={saving}
           />
+        </div>
+
+        <div className="space-y-3 border-t border-slate-200 pt-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Integração — Consulta de Placa
+              </h3>
+              <p className="text-xs text-slate-600">
+                Salva localmente na configuração do aplicativo para autopreencher dados do veículo
+                ao informar a placa.
+              </p>
+            </div>
+            {simplesApiKey.trim().length > 0 ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                icon={
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${balanceState.status === "loading" ? "animate-spin" : ""}`}
+                  />
+                }
+                disabled={saving || balanceState.status === "loading"}
+                onClick={() => void loadBalance(simplesApiKey.trim())}
+              >
+                {balanceState.status === "ok" ? "Atualizar saldo" : "Consultar saldo"}
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label htmlFor={apiKeyInputId} className="text-sm font-medium text-slate-700">
+              Chave da integração
+            </label>
+            <div className="relative">
+              <input
+                id={apiKeyInputId}
+                type={showApiKey ? "text" : "password"}
+                value={simplesApiKey}
+                onChange={(e) => {
+                  setSimplesApiKeyValue(e.target.value);
+                  setConfirmDiscard(false);
+                  if (e.target.value.trim() === "") {
+                    setBalanceState({ status: "idle" });
+                  }
+                }}
+                placeholder="Informe a chave da integração..."
+                autoComplete="off"
+                disabled={saving}
+                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-3 pr-10 text-sm text-slate-900 placeholder:text-slate-500 transition-colors focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500"
+              />
+              <button
+                type="button"
+                aria-label={
+                  showApiKey ? "Ocultar chave da integração" : "Mostrar chave da integração"
+                }
+                onClick={() => setShowApiKey((prev) => !prev)}
+                disabled={saving}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              >
+                {showApiKey ? (
+                  <EyeOff className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {balanceState.status === "loading" ? (
+            <div className="flex items-center gap-2 text-xs text-slate-600">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" aria-hidden="true" />
+              <span>Consultando saldo da integração...</span>
+            </div>
+          ) : balanceState.status === "ok" ? (
+            balanceState.balance.isLowBalance ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900"
+              >
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
+                  aria-hidden="true"
+                />
+                <div className="space-y-0.5">
+                  <p className="font-semibold">
+                    {balanceState.balance.balanceCents <= 0
+                      ? `Saldo da integração zerado (${balanceState.balance.balanceFormatted})`
+                      : `Saldo baixo na integração: ${balanceState.balance.balanceFormatted}`}
+                  </p>
+                  <p className="text-amber-800">
+                    {balanceState.balance.lowBalanceThresholdCents
+                      ? `O saldo atingiu o mínimo configurado (${formatCurrencyCents(balanceState.balance.lowBalanceThresholdCents)}). Recarregue créditos para evitar interrupções.`
+                      : "Recarregue créditos no painel da integração para continuar consultando placas."}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                <span>
+                  Saldo atual da integração:{" "}
+                  <strong className="font-semibold text-slate-900">
+                    {balanceState.balance.balanceFormatted}
+                  </strong>
+                </span>
+              </div>
+            )
+          ) : balanceState.status === "error" ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
+              <span>{balanceState.message}</span>
+              <button
+                type="button"
+                onClick={() => void loadBalance(simplesApiKey.trim())}
+                disabled={saving}
+                className="font-semibold text-red-800 underline underline-offset-2 hover:text-red-900 cursor-pointer"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          ) : null}
         </div>
       </form>
     </Modal>

@@ -5,8 +5,10 @@ use tauri::State;
 
 use crate::DbState;
 use crate::commands::like_pattern;
+use crate::config::DatabaseConfigState;
 use crate::error::{AppError, AppResult};
 use crate::models::vehicle::{Vehicle, VehicleInput, VehicleWithClient};
+use crate::simples_api::{PlateLookupResult, PlateLookupState};
 
 pub(crate) fn row_to_vehicle(row: &Row<'_>) -> rusqlite::Result<Vehicle> {
     Ok(Vehicle {
@@ -310,6 +312,15 @@ pub fn archive_vehicle(state: State<'_, DbState>, id: i64) -> AppResult<()> {
 pub fn unarchive_vehicle(state: State<'_, DbState>, id: i64) -> AppResult<Vehicle> {
     let conn = state.conn()?;
     unarchive_vehicle_db(&conn, id)
+}
+
+#[tauri::command]
+pub async fn lookup_vehicle_by_plate(
+    config_state: State<'_, DatabaseConfigState>,
+    lookup_state: State<'_, PlateLookupState>,
+    plate: String,
+) -> AppResult<PlateLookupResult> {
+    lookup_state.lookup_plate(&config_state, &plate).await
 }
 
 #[cfg(test)]

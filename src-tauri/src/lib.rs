@@ -3,6 +3,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod models;
+pub mod simples_api;
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -40,8 +41,10 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let (config_state, conn) = config::DatabaseConfigState::init_from_data_dir(&data_dir)?;
+            let lookup_state = simples_api::PlateLookupState::init_from_data_dir(&data_dir)?;
             app.manage(DbState::new(conn));
             app.manage(config_state);
+            app.manage(lookup_state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -55,6 +58,9 @@ pub fn run() {
             commands::database::open_database_folder,
             commands::settings::get_workshop_settings,
             commands::settings::update_workshop_settings,
+            commands::settings::get_simples_api_key,
+            commands::settings::set_simples_api_key,
+            commands::settings::get_integration_balance,
             commands::clients::list_clients,
             commands::clients::get_client,
             commands::clients::create_client,
@@ -67,6 +73,7 @@ pub fn run() {
             commands::vehicles::update_vehicle,
             commands::vehicles::archive_vehicle,
             commands::vehicles::unarchive_vehicle,
+            commands::vehicles::lookup_vehicle_by_plate,
             commands::service_orders::list_service_orders,
             commands::service_orders::get_service_order_detail,
             commands::service_orders::create_service_order,

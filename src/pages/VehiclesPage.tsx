@@ -4,6 +4,7 @@ import {
   ArchiveRestore,
   ClipboardList,
   FileText,
+  Loader2,
   Pencil,
   Plus,
   Search,
@@ -24,10 +25,16 @@ import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Modal } from "../components/ui/Modal";
 import { useToast } from "../components/ui/Toast";
+import {
+  EMPTY_AUTO_FILL_FIELDS,
+  mergeAutoFilledVehicleFields,
+  type PlateAutoFillFields,
+  usePlateLookup,
+} from "../hooks/usePlateLookup";
 import type { Client } from "../types/client";
 import { AppError } from "../types/error";
 import type { NavigateHandler, ScreenNavigationContext } from "../types/navigation";
-import type { VehicleInput, VehicleWithClient } from "../types/vehicle";
+import type { PlateLookupFoundResult, VehicleInput, VehicleWithClient } from "../types/vehicle";
 import {
   formatInteger,
   formatPlate,
@@ -109,6 +116,55 @@ export function VehiclesPage({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const formRef = useRef(form);
+  formRef.current = form;
+  const lastAutoFilledRef = useRef<PlateAutoFillFields>(EMPTY_AUTO_FILL_FIELDS);
+
+  const handlePlateLookupFound = useCallback((result: PlateLookupFoundResult) => {
+    const current = formRef.current;
+    const { nextValues, nextAutoFilled, updatedFields } = mergeAutoFilledVehicleFields(
+      {
+        brand: current.brand,
+        model: current.model,
+        year: current.year,
+        color: current.color,
+      },
+      lastAutoFilledRef.current,
+      result,
+    );
+    lastAutoFilledRef.current = nextAutoFilled;
+
+    if (updatedFields.length === 0) {
+      return;
+    }
+
+    setForm((prev) => ({
+      ...prev,
+      brand: nextValues.brand,
+      model: nextValues.model,
+      year: nextValues.year,
+      color: nextValues.color,
+    }));
+    setConfirmDiscard(false);
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const field of updatedFields) {
+        if (next[field]) {
+          delete next[field];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const plateLookup = usePlateLookup({
+    plate: form.plate,
+    enabled: formOpen && editingVehicle === null,
+    onFound: handlePlateLookupFound,
+  });
 
   const [archiveTarget, setArchiveTarget] = useState<VehicleWithClient | null>(null);
   const [archiving, setArchiving] = useState(false);
@@ -226,6 +282,8 @@ export function VehiclesPage({
     setInlineClientOpen(false);
     setFormError(null);
     setFieldErrors({});
+    lastAutoFilledRef.current = EMPTY_AUTO_FILL_FIELDS;
+    plateLookup.reset();
     setFormOpen(true);
     void loadClientsList();
   }
@@ -257,6 +315,8 @@ export function VehiclesPage({
     setInlineClientOpen(false);
     setFormError(null);
     setFieldErrors({});
+    lastAutoFilledRef.current = EMPTY_AUTO_FILL_FIELDS;
+    plateLookup.reset();
     setFormOpen(true);
     void loadClientsList();
   }
@@ -283,6 +343,8 @@ export function VehiclesPage({
   function forceCloseFormModal() {
     setConfirmDiscard(false);
     setInlineClientOpen(false);
+    lastAutoFilledRef.current = EMPTY_AUTO_FILL_FIELDS;
+    plateLookup.reset();
     setFormOpen(false);
   }
 
@@ -379,6 +441,8 @@ export function VehiclesPage({
       }
       setConfirmDiscard(false);
       setInlineClientOpen(false);
+      lastAutoFilledRef.current = EMPTY_AUTO_FILL_FIELDS;
+      plateLookup.reset();
       setFormOpen(false);
       await loadVehiclesData(debouncedSearch, showArchived, clientIdFilter);
     } catch (err) {
@@ -879,6 +943,7 @@ export function VehiclesPage({
                 label="Placa *"
                 value={form.plate}
                 onChange={(e) => updateFormField("plate", e.target.value.toUpperCase())}
+                onBlur={plateLookup.triggerImmediate}
                 placeholder="ABC1D23"
                 maxLength={8}
                 autoCapitalize="characters"
@@ -889,14 +954,41 @@ export function VehiclesPage({
               />
               <p
                 id={plateHintId}
+                aria-live="polite"
                 className={
-                  isPlatePreviewValid
-                    ? "text-xs font-medium text-emerald-700"
-                    : "text-xs text-slate-600"
+                  plateLookup.status === "loading"
+                    ? "flex items-center gap-1.5 text-xs font-medium text-blue-700"
+                    : plateLookup.status === "found"
+                      ? "text-xs font-medium text-emerald-700"
+                      : plateLookup.status === "not_found" ||
+                          plateLookup.status === "not_configured"
+                        ? "text-xs text-amber-700"
+                        : plateLookup.status === "error"
+                          ? "text-xs text-red-700"
+                          : isPlatePreviewValid
+                            ? "text-xs font-medium text-emerald-700"
+                            : "text-xs text-slate-600"
                 }
               >
-                {platePreviewHint}
+                {plateLookup.status === "loading" ? (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                ) : null}
+                <span>
+                  {plateLookup.status !== "idle" && plateLookup.message
+                    ? plateLookup.message
+                    : platePreviewHint}
+                </span>
               </p>
+              {plateLookup.status === "error" ? (
+                <button
+                  type="button"
+                  onClick={plateLookup.retry}
+                  disabled={saving}
+                  className="self-start text-xs font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                >
+                  Tentar novamente
+                </button>
+              ) : null}
             </div>
 
             <Input

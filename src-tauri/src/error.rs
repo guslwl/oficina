@@ -28,6 +28,8 @@ pub enum AppError {
     },
     #[error("{0}")]
     Database(String),
+    #[error("{message}")]
+    External { code: String, message: String },
     #[error("{0}")]
     Internal(String),
 }
@@ -81,6 +83,14 @@ impl AppError {
     }
 
     #[must_use]
+    pub fn external(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::External {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+
+    #[must_use]
     pub fn payload(&self) -> ErrorPayload {
         match self {
             Self::Validation { message, field } => ErrorPayload {
@@ -100,6 +110,11 @@ impl AppError {
             },
             Self::Database(message) => ErrorPayload {
                 code: "DATABASE_ERROR".to_string(),
+                message: message.clone(),
+                field: None,
+            },
+            Self::External { code, message } => ErrorPayload {
+                code: code.clone(),
                 message: message.clone(),
                 field: None,
             },
@@ -181,5 +196,15 @@ mod tests {
         let payload = app_err.payload();
         assert_eq!(payload.code, "CONFLICT");
         assert_eq!(payload.field.as_deref(), Some("plate"));
+    }
+
+    #[test]
+    fn serializes_external_error_preserving_code() -> AppResult<()> {
+        let err = AppError::external("INSUFFICIENT_BALANCE", "Saldo insuficiente na integração.");
+        let json = serde_json::to_value(&err).map_err(|e| AppError::internal(e.to_string()))?;
+        assert_eq!(json["code"], "INSUFFICIENT_BALANCE");
+        assert_eq!(json["message"], "Saldo insuficiente na integração.");
+        assert!(json.get("field").is_none());
+        Ok(())
     }
 }

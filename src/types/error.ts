@@ -3,6 +3,7 @@ export type AppErrorCode =
   | "NOT_FOUND"
   | "CONFLICT"
   | "DATABASE_ERROR"
+  | "INSUFFICIENT_BALANCE"
   | "INTERNAL_ERROR"
   | string;
 
