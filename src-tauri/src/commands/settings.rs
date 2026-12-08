@@ -4,6 +4,8 @@ use tauri::State;
 use crate::DbState;
 use crate::config::DatabaseConfigState;
 use crate::error::AppResult;
+use crate::mcp::server::McpServerState;
+use crate::models::mcp::{McpServerStatus, UpdateMcpSettingsInput};
 use crate::models::settings::{UpdateWorkshopSettingsInput, WorkshopSettings};
 use crate::simples_api::{IntegrationBalanceResult, PlateLookupState};
 
@@ -96,6 +98,21 @@ pub async fn get_integration_balance(
     api_key: Option<String>,
 ) -> AppResult<IntegrationBalanceResult> {
     lookup_state.get_balance(&config_state, api_key).await
+}
+
+#[tauri::command]
+pub async fn get_mcp_server_status(
+    mcp_state: State<'_, McpServerState>,
+) -> AppResult<McpServerStatus> {
+    Ok(mcp_state.status().await)
+}
+
+#[tauri::command]
+pub async fn update_mcp_settings(
+    mcp_state: State<'_, McpServerState>,
+    input: UpdateMcpSettingsInput,
+) -> AppResult<McpServerStatus> {
+    mcp_state.apply_settings(input).await
 }
 
 #[cfg(test)]

@@ -2,22 +2,26 @@ pub mod commands;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod mcp;
 pub mod models;
 pub mod simples_api;
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use crate::error::{AppError, AppResult};
+use crate::mcp::server::McpServerState;
+use crate::models::mcp::DataChangedEvent;
 
-pub struct DbState(Mutex<Connection>);
+#[derive(Clone)]
+pub struct DbState(Arc<Mutex<Connection>>);
 
 impl DbState {
     #[must_use]
     pub fn new(conn: Connection) -> Self {
-        Self(Mutex::new(conn))
+        Self(Arc::new(Mutex::new(conn)))
     }
 
     pub fn conn(&self) -> AppResult<MutexGuard<'_, Connection>> {
@@ -42,9 +46,28 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             let (config_state, conn) = config::DatabaseConfigState::init_from_data_dir(&data_dir)?;
             let lookup_state = simples_api::PlateLookupState::init_from_data_dir(&data_dir)?;
-            app.manage(DbState::new(conn));
+            let db_state = DbState::new(conn);
+
+            let app_handle = app.handle().clone();
+            let notifier = Arc::new(move |event: DataChangedEvent| {
+                let _ = app_handle.emit("oficina:data-changed", &event);
+            });
+            let mcp_state = McpServerState::new(
+                db_state.clone(),
+                config_state.clone(),
+                lookup_state.clone(),
+                notifier,
+            );
+
+            app.manage(db_state);
             app.manage(config_state);
             app.manage(lookup_state);
+            app.manage(mcp_state.clone());
+
+            tauri::async_runtime::spawn(async move {
+                mcp_state.start_if_enabled().await;
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -61,6 +84,8 @@ pub fn run() {
             commands::settings::get_simples_api_key,
             commands::settings::set_simples_api_key,
             commands::settings::get_integration_balance,
+            commands::settings::get_mcp_server_status,
+            commands::settings::update_mcp_settings,
             commands::clients::list_clients,
             commands::clients::get_client,
             commands::clients::create_client,

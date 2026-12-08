@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::header::HeaderMap;
@@ -313,11 +313,12 @@ pub fn resolve_api_key(config_state: &DatabaseConfigState) -> AppResult<Option<S
     Ok(normalize_non_empty(std::env::var("SIMPLES_API_KEY").ok()))
 }
 
+#[derive(Clone)]
 pub struct PlateLookupState {
     client: reqwest::Client,
     base_url: String,
     cache_path: PathBuf,
-    cache: Mutex<HashMap<String, CachedPlateEntry>>,
+    cache: Arc<Mutex<HashMap<String, CachedPlateEntry>>>,
     retry_base_delay: Duration,
 }
 
@@ -351,7 +352,7 @@ impl PlateLookupState {
             client,
             base_url: base_url.trim_end_matches('/').to_string(),
             cache_path,
-            cache: Mutex::new(initial_cache),
+            cache: Arc::new(Mutex::new(initial_cache)),
             retry_base_delay,
         })
     }

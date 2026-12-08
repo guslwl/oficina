@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { AlertCircle, AlertTriangle, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
@@ -32,7 +33,7 @@ import type { DatabaseStatus } from "./types/database";
 import { AppError } from "./types/error";
 import type { NavigateHandler, ScreenNavigationContext } from "./types/navigation";
 import type { ServiceOrderDetail } from "./types/serviceOrder";
-import type { WorkshopSettings } from "./types/settings";
+import type { DataChangedEvent, WorkshopSettings } from "./types/settings";
 
 type SettingsStatus = "loading" | "loaded" | "error";
 
@@ -60,6 +61,7 @@ function AppShell() {
   const [databaseStatus, setDatabaseStatus] = useState<DatabaseStatus | null>(null);
   const [databaseBusy, setDatabaseBusy] = useState(false);
   const [dbSessionKey, setDbSessionKey] = useState(0);
+  const [externalRefreshVersion, setExternalRefreshVersion] = useState(0);
   const [startupWarningDismissed, setStartupWarningDismissed] = useState(false);
   const [printDetail, setPrintDetail] = useState<ServiceOrderDetail | null>(null);
   const [printLayout, setPrintLayout] = useState<ServiceOrderPrintLayout>(() =>
@@ -126,6 +128,54 @@ function AppShell() {
   useEffect(() => {
     void loadDatabaseStatus();
   }, [loadDatabaseStatus]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let refreshTimer: number | null = null;
+    let unlisten: (() => void) | null = null;
+
+    const scheduleRefresh = () => {
+      if (refreshTimer !== null) {
+        window.clearTimeout(refreshTimer);
+      }
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        if (!cancelled && isMountedRef.current) {
+          setExternalRefreshVersion((prev) => prev + 1);
+        }
+      }, 150);
+    };
+
+    try {
+      void listen<DataChangedEvent>("oficina:data-changed", () => {
+        if (!cancelled) {
+          scheduleRefresh();
+        }
+      })
+        .then((dispose) => {
+          if (cancelled) {
+            dispose();
+          } else {
+            unlisten = dispose;
+          }
+        })
+        .catch(() => {
+          // Ignore when Tauri event runtime is unavailable (e.g., jsdom tests)
+        });
+    } catch {
+      // Ignore when Tauri event runtime is unavailable
+    }
+
+    return () => {
+      cancelled = true;
+      if (refreshTimer !== null) {
+        window.clearTimeout(refreshTimer);
+      }
+      if (unlisten) {
+        unlisten();
+      }
+    };
+  }, []);
 
   const applyDatabaseChange = useCallback(
     (nextStatus: DatabaseStatus, successMessage: string) => {
@@ -481,12 +531,15 @@ function AppShell() {
           ) : null}
 
           <div key={dbSessionKey}>
-            {activeScreen === "dashboard" ? <DashboardPage onNavigate={handleNavigate} /> : null}
+            {activeScreen === "dashboard" ? (
+              <DashboardPage onNavigate={handleNavigate} refreshVersion={externalRefreshVersion} />
+            ) : null}
             {activeScreen === "service_orders" ? (
               <ServiceOrdersPage
                 onPrintOrder={handleOpenPrintOrder}
                 initialContext={navContext}
                 onConsumeContext={handleConsumeContext}
+                refreshVersion={externalRefreshVersion}
               />
             ) : null}
             {activeScreen === "clients" ? (
@@ -494,6 +547,7 @@ function AppShell() {
                 onNavigate={handleNavigate}
                 initialContext={navContext}
                 onConsumeContext={handleConsumeContext}
+                refreshVersion={externalRefreshVersion}
               />
             ) : null}
             {activeScreen === "vehicles" ? (
@@ -501,6 +555,7 @@ function AppShell() {
                 onNavigate={handleNavigate}
                 initialContext={navContext}
                 onConsumeContext={handleConsumeContext}
+                refreshVersion={externalRefreshVersion}
               />
             ) : null}
           </div>

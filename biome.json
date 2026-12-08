@@ -43,6 +43,10 @@
       "includes": ["**/*.svg"],
       "linter": { "enabled": false },
       "formatter": { "enabled": false }
+    },
+    {
+      "includes": ["**/.agents/**/*.md"],
+      "formatter": { "enabled": false }
     }
   ],
   "assist": {

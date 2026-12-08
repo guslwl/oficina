@@ -43,6 +43,7 @@ export interface ClientsPageProps {
   onNavigate?: NavigateHandler;
   initialContext?: ScreenNavigationContext | null;
   onConsumeContext?: () => void;
+  refreshVersion?: number;
 }
 
 interface ClientFormState {
@@ -174,6 +175,7 @@ export function ClientsPage({
   onNavigate,
   initialContext = null,
   onConsumeContext,
+  refreshVersion,
 }: ClientsPageProps = {}) {
   const { showToast } = useToast();
 
@@ -276,6 +278,13 @@ export function ClientsPage({
   useEffect(() => {
     void loadClients(debouncedSearch, showArchived);
   }, [loadClients, debouncedSearch, showArchived]);
+
+  useEffect(() => {
+    if (!refreshVersion) {
+      return;
+    }
+    void loadClients(debouncedSearch, showArchived);
+  }, [refreshVersion, loadClients, debouncedSearch, showArchived]);
 
   const isDirty =
     form.name !== initialForm.name ||

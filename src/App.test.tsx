@@ -265,4 +265,32 @@ describe("App navigation, screens, settings sharing, and print root", () => {
     expect(printRoot?.querySelector('[data-print-layout="cards"]')).toBeInTheDocument();
     expect(window.localStorage.getItem("oficina:print-layout")).toBe("cards");
   });
+
+  it("refreshes active page data when refreshVersion increments", async () => {
+    let summaryCalls = 0;
+
+    mockIPC((cmd) => {
+      if (cmd === "get_dashboard_summary") {
+        summaryCalls += 1;
+        return {
+          openCount: summaryCalls === 1 ? 3 : 4,
+          inProgressCount: 0,
+          waitingPartsCount: 0,
+          completedCount: 0,
+          activeClientsCount: 1,
+          activeVehiclesCount: 1,
+          recentOrders: [],
+        };
+      }
+      return null;
+    });
+
+    const { DashboardPage } = await import("./pages/DashboardPage");
+    const { rerender } = render(<DashboardPage onNavigate={() => {}} refreshVersion={0} />);
+    expect(await screen.findByText("3")).toBeInTheDocument();
+
+    rerender(<DashboardPage onNavigate={() => {}} refreshVersion={1} />);
+    expect(await screen.findByText("4")).toBeInTheDocument();
+    expect(summaryCalls).toBe(2);
+  });
 });
