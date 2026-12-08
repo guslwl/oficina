@@ -1,10 +1,16 @@
 import { AlertCircle, AlertTriangle, Printer } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { ServiceOrderDetail } from "../../types/serviceOrder";
 import type { WorkshopSettings } from "../../types/settings";
 import { formatPlate } from "../../utils/format";
 import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";
+import {
+  DEFAULT_PRINT_LAYOUT,
+  PRINT_LAYOUT_OPTIONS,
+  type ServiceOrderPrintLayout,
+} from "./printLayout";
 import { ServiceOrderPrintView } from "./ServiceOrderPrintView";
 
 export interface ServiceOrderPrintModalProps {
@@ -12,6 +18,10 @@ export interface ServiceOrderPrintModalProps {
   workshop: WorkshopSettings;
   onClose: () => void;
   onOpenSettings?: () => void;
+  layout?: ServiceOrderPrintLayout;
+  onLayoutChange?: (layout: ServiceOrderPrintLayout) => void;
+  printedAt?: Date;
+  onRefreshPrintedAt?: () => void;
 }
 
 type PrintState = "idle" | "printing" | "printed";
@@ -42,16 +52,53 @@ export function ServiceOrderPrintModal({
   workshop,
   onClose,
   onOpenSettings,
+  layout,
+  onLayoutChange,
+  printedAt,
+  onRefreshPrintedAt,
 }: ServiceOrderPrintModalProps) {
   const [printState, setPrintState] = useState<PrintState>("idle");
   const [printError, setPrintError] = useState<string | null>(null);
+  const [internalLayout, setInternalLayout] =
+    useState<ServiceOrderPrintLayout>(DEFAULT_PRINT_LAYOUT);
+  const [internalPrintedAt, setInternalPrintedAt] = useState<Date>(() => new Date());
   const previousTitleRef = useRef<string | null>(null);
+  const onRefreshPrintedAtRef = useRef(onRefreshPrintedAt);
+
+  onRefreshPrintedAtRef.current = onRefreshPrintedAt;
+
+  const activeLayout = layout ?? internalLayout;
+  const activePrintedAt = printedAt ?? internalPrintedAt;
+  const activeOption =
+    PRINT_LAYOUT_OPTIONS.find((opt) => opt.id === activeLayout) ?? PRINT_LAYOUT_OPTIONS[0];
+
+  function handleSelectLayout(next: ServiceOrderPrintLayout) {
+    if (onLayoutChange) {
+      onLayoutChange(next);
+    } else {
+      setInternalLayout(next);
+    }
+  }
+
+  function refreshTimestamp() {
+    if (onRefreshPrintedAtRef.current) {
+      onRefreshPrintedAtRef.current();
+    } else {
+      setInternalPrintedAt(new Date());
+    }
+  }
 
   useEffect(() => {
     setPrintState("idle");
     setPrintError(null);
     if (!detail) {
       return;
+    }
+
+    if (onRefreshPrintedAtRef.current) {
+      onRefreshPrintedAtRef.current();
+    } else {
+      setInternalPrintedAt(new Date());
     }
 
     const printTitle = buildPrintDocumentTitle(detail);
@@ -63,6 +110,11 @@ export function ServiceOrderPrintModal({
     const handleBeforePrint = () => {
       setPrintError(null);
       setPrintState("printing");
+      if (onRefreshPrintedAtRef.current) {
+        onRefreshPrintedAtRef.current();
+      } else {
+        setInternalPrintedAt(new Date());
+      }
       if (previousTitleRef.current === null) {
         previousTitleRef.current = document.title;
       }
@@ -94,8 +146,12 @@ export function ServiceOrderPrintModal({
       return;
     }
 
-    setPrintError(null);
-    setPrintState("printing");
+    flushSync(() => {
+      setPrintError(null);
+      setPrintState("printing");
+      refreshTimestamp();
+    });
+
     if (previousTitleRef.current === null) {
       previousTitleRef.current = document.title;
     }
@@ -145,7 +201,7 @@ export function ServiceOrderPrintModal({
       title={
         detail ? `Visualização de Impressão — OS #${detail.order.id}` : "Visualização de Impressão"
       }
-      description="Confira os dados da Ordem de Serviço antes de imprimir ou salvar como PDF."
+      description="Escolha o modelo e confira os dados da Ordem de Serviço antes de imprimir ou salvar como PDF."
       size="xl"
       className="no-print print:hidden"
       footer={
@@ -218,9 +274,53 @@ export function ServiceOrderPrintModal({
       ) : null}
 
       {detail ? (
+        <div className="no-print mb-4 flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-700">Modelo da OS:</span>
+            <div
+              role="radiogroup"
+              aria-label="Modelo de layout de impressão"
+              className="inline-flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1"
+            >
+              {PRINT_LAYOUT_OPTIONS.map((option) => {
+                const isSelected = activeLayout === option.id;
+                return (
+                  <label
+                    key={option.id}
+                    className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold transition focus-within:ring-2 focus-within:ring-slate-900 focus-within:ring-offset-1 ${
+                      isSelected
+                        ? "bg-slate-900 text-white shadow-xs"
+                        : "bg-transparent text-slate-700 hover:bg-white hover:text-slate-900"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="service-order-print-layout"
+                      value={option.id}
+                      checked={isSelected}
+                      onChange={() => handleSelectLayout(option.id)}
+                      className="sr-only"
+                    />
+                    <span>{option.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+          <p className="text-xs text-slate-600">{activeOption.shortDescription}</p>
+        </div>
+      ) : null}
+
+      {detail ? (
         <div className="rounded-lg bg-slate-200/80 p-3 sm:p-6">
           <div className="mx-auto w-[210mm] max-w-full shadow-md">
-            <ServiceOrderPrintView detail={detail} workshop={workshop} headingLevel="h2" />
+            <ServiceOrderPrintView
+              detail={detail}
+              workshop={workshop}
+              headingLevel="h2"
+              layout={activeLayout}
+              printedAt={activePrintedAt}
+            />
           </div>
         </div>
       ) : null}

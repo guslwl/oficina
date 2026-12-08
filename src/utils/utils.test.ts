@@ -11,6 +11,7 @@ import {
   formatInteger,
   formatPhone,
   formatPlate,
+  formatPrintTimestamp,
   isValidCnpj,
   isValidCpf,
   isValidCpfCnpj,
@@ -113,6 +114,8 @@ describe("plate and date format utilities", () => {
     expect(formatDate(null)).toBe("—");
     expect(formatDateTime(null)).toBe("—");
     expect(formatDateTime("2026-12-07T15:30:00Z")).toContain("2026");
+    expect(formatPrintTimestamp(new Date(2026, 11, 8, 8, 6))).toBe("08/12/2026 às 08:06");
+    expect(formatPrintTimestamp(new Date("invalid"))).toBe("—");
     expect(toOptionalTrimmed("   ")).toBeNull();
     expect(toOptionalTrimmed("  ok  ")).toBe("ok");
   });

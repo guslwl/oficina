@@ -4,6 +4,11 @@ import "./App.css";
 import { getWorkshopSettings } from "./api/settings";
 import { AppLayout } from "./components/layout/AppLayout";
 import { type AppScreen, SCREEN_TITLES } from "./components/layout/Sidebar";
+import {
+  loadSavedPrintLayout,
+  type ServiceOrderPrintLayout,
+  savePrintLayout,
+} from "./components/print/printLayout";
 import { ServiceOrderPrintModal } from "./components/print/ServiceOrderPrintModal";
 import { ServiceOrderPrintView } from "./components/print/ServiceOrderPrintView";
 import { WorkshopSettingsModal } from "./components/settings/WorkshopSettingsModal";
@@ -42,6 +47,10 @@ function AppShell() {
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [printDetail, setPrintDetail] = useState<ServiceOrderDetail | null>(null);
+  const [printLayout, setPrintLayout] = useState<ServiceOrderPrintLayout>(() =>
+    loadSavedPrintLayout(),
+  );
+  const [printedAt, setPrintedAt] = useState<Date>(() => new Date());
 
   const isMountedRef = useRef(true);
   const settingsRequestIdRef = useRef(0);
@@ -94,6 +103,20 @@ function AppShell() {
 
   const handleConsumeContext = useCallback(() => {
     setNavContext(null);
+  }, []);
+
+  const handlePrintLayoutChange = useCallback((nextLayout: ServiceOrderPrintLayout) => {
+    setPrintLayout(nextLayout);
+    savePrintLayout(nextLayout);
+  }, []);
+
+  const handleRefreshPrintedAt = useCallback(() => {
+    setPrintedAt(new Date());
+  }, []);
+
+  const handleOpenPrintOrder = useCallback((detail: ServiceOrderDetail) => {
+    setPrintedAt(new Date());
+    setPrintDetail(detail);
   }, []);
 
   const handleOpenSettings = useCallback(() => {
@@ -192,7 +215,7 @@ function AppShell() {
           {activeScreen === "dashboard" ? <DashboardPage onNavigate={handleNavigate} /> : null}
           {activeScreen === "service_orders" ? (
             <ServiceOrdersPage
-              onPrintOrder={setPrintDetail}
+              onPrintOrder={handleOpenPrintOrder}
               initialContext={navContext}
               onConsumeContext={handleConsumeContext}
             />
@@ -218,6 +241,10 @@ function AppShell() {
           workshop={workshopSettings}
           onClose={() => setPrintDetail(null)}
           onOpenSettings={handleOpenSettings}
+          layout={printLayout}
+          onLayoutChange={handlePrintLayoutChange}
+          printedAt={printedAt}
+          onRefreshPrintedAt={handleRefreshPrintedAt}
         />
 
         <WorkshopSettingsModal
@@ -234,7 +261,12 @@ function AppShell() {
 
       {printDetail ? (
         <div className="hidden print:block print-only-root">
-          <ServiceOrderPrintView detail={printDetail} workshop={workshopSettings} />
+          <ServiceOrderPrintView
+            detail={printDetail}
+            workshop={workshopSettings}
+            layout={printLayout}
+            printedAt={printedAt}
+          />
         </div>
       ) : null}
     </>

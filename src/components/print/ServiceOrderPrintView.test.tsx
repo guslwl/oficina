@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ServiceOrderDetail } from "../../types/serviceOrder";
 import type { WorkshopSettings } from "../../types/settings";
+import { PRINT_LAYOUT_OPTIONS, type ServiceOrderPrintLayout } from "./printLayout";
 import { ServiceOrderPrintModal } from "./ServiceOrderPrintModal";
 import { ServiceOrderPrintView } from "./ServiceOrderPrintView";
 
@@ -16,6 +17,8 @@ const SAMPLE_WORKSHOP: WorkshopSettings = {
   email: "contato@oficinahorizonte.com.br",
   updatedAt: "2026-12-07T10:00:00Z",
 };
+
+const FIXED_PRINTED_AT = new Date(2026, 11, 8, 8, 6);
 
 const SAMPLE_DETAIL: ServiceOrderDetail = {
   order: {
@@ -89,8 +92,14 @@ const SAMPLE_DETAIL: ServiceOrderDetail = {
 };
 
 describe("ServiceOrderPrintView", () => {
-  it("renders workshop header, OS data, client/vehicle, items, discounts, totals, and footerNotes", () => {
-    render(<ServiceOrderPrintView detail={SAMPLE_DETAIL} workshop={SAMPLE_WORKSHOP} />);
+  it("renders workshop header, OS data, client/vehicle, items, discounts, totals, footerNotes, and print timestamp without Tipo or signatures", () => {
+    render(
+      <ServiceOrderPrintView
+        detail={SAMPLE_DETAIL}
+        workshop={SAMPLE_WORKSHOP}
+        printedAt={FIXED_PRINTED_AT}
+      />,
+    );
 
     // Workshop header
     expect(screen.getByText("Auto Mecânica Horizonte Ltda")).toBeInTheDocument();
@@ -118,10 +127,9 @@ describe("ServiceOrderPrintView", () => {
       screen.getByText("Pastilhas dianteiras desgastadas e bucha da bandeja ressecada."),
     ).toBeInTheDocument();
 
-    // Items & item discounts
-    expect(screen.getByText("Serviço")).toBeInTheDocument();
+    // Items without Tipo column
+    expect(screen.queryByRole("columnheader", { name: "Tipo" })).not.toBeInTheDocument();
     expect(screen.getByText("Mão de obra troca de freios")).toBeInTheDocument();
-    expect(screen.getByText("Peça")).toBeInTheDocument();
     expect(screen.getByText("Jogo de pastilhas dianteiras")).toBeInTheDocument();
 
     // Formatted totals (370,00 gross, -25,00 item discounts, 345,00 subtotal, -15,00 OS discount, 330,00 total)
@@ -131,13 +139,12 @@ describe("ServiceOrderPrintView", () => {
     expect(screen.getByText(/-\s*R\$\s*15,00/)).toBeInTheDocument();
     expect(screen.getByText(/330,00/)).toBeInTheDocument();
 
-    // Footer notes & signature block
+    // Footer notes, timestamp, and removed signature block
     expect(screen.getByText("Garantia de 90 dias para mão de obra.")).toBeInTheDocument();
-    expect(screen.getByText("Responsável: Oficina Horizonte")).toBeInTheDocument();
-    expect(
-      screen.getByText("Cliente: Carlos Eduardo Souza — CPF/CNPJ: 123.456.789-00"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Data: ____/____/______")).toBeInTheDocument();
+    expect(screen.getByText("Impresso em 08/12/2026 às 08:06")).toBeInTheDocument();
+    expect(screen.queryByText("Assinatura do Responsável")).not.toBeInTheDocument();
+    expect(screen.queryByText("Assinatura do Cliente")).not.toBeInTheDocument();
+    expect(screen.queryByText("Data: ____/____/______")).not.toBeInTheDocument();
   });
 
   it("displays clean fallback workshop name when workshop legalName and tradeName are blank", () => {
@@ -199,9 +206,6 @@ describe("ServiceOrderPrintView", () => {
     expect(screen.getByText("Tel: (11) 3333-4444")).toBeInTheDocument();
     expect(screen.getByText("CPF/CNPJ: 123.456.789-00")).toBeInTheDocument();
     expect(screen.getByText("Telefone: (11) 98888-7777")).toBeInTheDocument();
-    expect(
-      screen.getByText("Cliente: Carlos Eduardo Souza — CPF/CNPJ: 123.456.789-00"),
-    ).toBeInTheDocument();
   });
 
   it("renders high-contrast canceled document banner when order status is canceled", () => {
@@ -261,6 +265,7 @@ describe("ServiceOrderPrintView", () => {
         detail={{
           ...SAMPLE_DETAIL,
           order: { ...SAMPLE_DETAIL.order, discountCents: 9999 },
+          items: SAMPLE_DETAIL.items.map((item) => ({ ...item, discountCents: 0 })),
           totals: {
             grossItemsCents: 37000,
             itemsDiscountCents: 0,
@@ -275,6 +280,7 @@ describe("ServiceOrderPrintView", () => {
       />,
     );
 
+    expect(screen.queryByRole("columnheader", { name: "Desconto" })).not.toBeInTheDocument();
     expect(screen.queryByText("Descontos nos itens")).not.toBeInTheDocument();
     expect(screen.queryByText("Desconto da OS")).not.toBeInTheDocument();
   });
@@ -334,6 +340,115 @@ describe("ServiceOrderPrintView", () => {
     expect(screen.getByText("Palheta avulsa")).toBeInTheDocument();
   });
 
+  it.each<ServiceOrderPrintLayout>(["classic", "cards", "minimal"])(
+    "layout '%s' omits service qty when 1, shows service qty when > 1, omits zero discounts, hides signatures, and renders print timestamp",
+    (layout) => {
+      const noDiscountDetail: ServiceOrderDetail = {
+        ...SAMPLE_DETAIL,
+        order: { ...SAMPLE_DETAIL.order, discountCents: 0 },
+        items: [
+          {
+            id: 1,
+            serviceOrderId: 42,
+            parentItemId: null,
+            kind: "service",
+            description: "Alinhamento Simples",
+            quantity: 1,
+            unitPriceCents: 12000,
+            discountCents: 0,
+          },
+          {
+            id: 2,
+            serviceOrderId: 42,
+            parentItemId: null,
+            kind: "service",
+            description: "Balanceamento por Roda",
+            quantity: 4,
+            unitPriceCents: 3500,
+            discountCents: 0,
+          },
+          {
+            id: 3,
+            serviceOrderId: 42,
+            parentItemId: 2,
+            kind: "part",
+            description: "Chumbo de balanceamento",
+            quantity: 4,
+            unitPriceCents: 500,
+            discountCents: 0,
+          },
+          {
+            id: 4,
+            serviceOrderId: 42,
+            parentItemId: null,
+            kind: "part",
+            description: "Bico de pneu",
+            quantity: 2,
+            unitPriceCents: 1500,
+            discountCents: 0,
+          },
+        ],
+        totals: {
+          grossItemsCents: 31000,
+          itemsDiscountCents: 0,
+          itemsSubtotalCents: 31000,
+          orderDiscountCents: 0,
+          totalCents: 31000,
+          servicesTotalCents: 26000,
+          partsTotalCents: 5000,
+        },
+      };
+
+      const { container } = render(
+        <ServiceOrderPrintView
+          detail={noDiscountDetail}
+          workshop={SAMPLE_WORKSHOP}
+          layout={layout}
+          printedAt={FIXED_PRINTED_AT}
+        />,
+      );
+
+      const sheet = container.querySelector(`[data-print-layout="${layout}"]`);
+      expect(sheet).toBeInTheDocument();
+
+      // Footer timestamp & no signatures
+      expect(screen.getByText("Impresso em 08/12/2026 às 08:06")).toBeInTheDocument();
+      expect(screen.queryByText("Assinatura do Responsável")).not.toBeInTheDocument();
+      expect(screen.queryByText("Assinatura do Cliente")).not.toBeInTheDocument();
+      expect(screen.queryByText("Data: ____/____/______")).not.toBeInTheDocument();
+
+      // Zero discounts completely omitted
+      expect(screen.queryByRole("columnheader", { name: "Desconto" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Descontos nos itens")).not.toBeInTheDocument();
+      expect(screen.queryByText("Desconto da OS")).not.toBeInTheDocument();
+      expect(screen.queryByText(/desc\./i)).not.toBeInTheDocument();
+
+      // Standalone part section visible
+      expect(screen.getByText(/Peças avulsas/i)).toBeInTheDocument();
+      expect(screen.getByText("Bico de pneu")).toBeInTheDocument();
+
+      // Service with quantity === 1 has no qty/multiplier displayed, whereas quantity === 4 shows 4
+      if (layout === "classic") {
+        const simpleRow = screen.getByText("Alinhamento Simples").closest("tr");
+        const multiRow = screen.getByText("Balanceamento por Roda").closest("tr");
+        expect(simpleRow).not.toBeNull();
+        expect(multiRow).not.toBeNull();
+        if (simpleRow && multiRow) {
+          const simpleCells = within(simpleRow).getAllByRole("cell");
+          expect(simpleCells[1]).toHaveTextContent("");
+          expect(simpleCells[2]).toHaveTextContent("");
+
+          const multiCells = within(multiRow).getAllByRole("cell");
+          expect(multiCells[1]).toHaveTextContent("4");
+          expect(multiCells[2]).toHaveTextContent(/35,00/);
+        }
+      } else {
+        expect(screen.queryByText(/1 × R\$ 120,00/)).not.toBeInTheDocument();
+        expect(screen.getByText(/4 × R\$\s*35,00/)).toBeInTheDocument();
+      }
+    },
+  );
+
   it("triggers window.print from ServiceOrderPrintModal", async () => {
     const user = userEvent.setup();
     const printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
@@ -351,6 +466,39 @@ describe("ServiceOrderPrintView", () => {
     expect(printSpy).toHaveBeenCalledTimes(1);
 
     printSpy.mockRestore();
+  });
+
+  it("allows toggling between the 3 print layout options inside ServiceOrderPrintModal", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <ServiceOrderPrintModal
+        detail={SAMPLE_DETAIL}
+        workshop={SAMPLE_WORKSHOP}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const radioGroup = screen.getByRole("radiogroup", { name: "Modelo de layout de impressão" });
+    for (const option of PRINT_LAYOUT_OPTIONS) {
+      expect(within(radioGroup).getByRole("radio", { name: option.label })).toBeInTheDocument();
+    }
+
+    const classicRadio = within(radioGroup).getByRole("radio", { name: "Clássico Limpo" });
+    const cardsRadio = within(radioGroup).getByRole("radio", { name: "Cartões (WhatsApp)" });
+    const minimalRadio = within(radioGroup).getByRole("radio", { name: "Executivo Minimalista" });
+
+    expect(classicRadio).toBeChecked();
+    expect(document.querySelector('[data-print-layout="classic"]')).toBeInTheDocument();
+
+    await user.click(cardsRadio);
+    expect(cardsRadio).toBeChecked();
+    expect(classicRadio).not.toBeChecked();
+    expect(document.querySelector('[data-print-layout="cards"]')).toBeInTheDocument();
+
+    await user.click(minimalRadio);
+    expect(minimalRadio).toBeChecked();
+    expect(document.querySelector('[data-print-layout="minimal"]')).toBeInTheDocument();
   });
 
   it("shows unconfigured workshop banner in ServiceOrderPrintModal and invokes onOpenSettings", async () => {

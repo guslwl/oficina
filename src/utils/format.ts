@@ -69,6 +69,18 @@ const DATE_ONLY_FORMATTER = new Intl.DateTimeFormat("pt-BR", {
   dateStyle: "short",
 });
 
+const TIME_ONLY_FORMATTER = new Intl.DateTimeFormat("pt-BR", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+export function formatPrintTimestamp(date: Date = new Date()): string {
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+  return `${DATE_ONLY_FORMATTER.format(date)} às ${TIME_ONLY_FORMATTER.format(date)}`;
+}
+
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) {
     return "—";

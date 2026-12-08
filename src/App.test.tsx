@@ -1,7 +1,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "./App";
 import type { Client } from "./types/client";
 import type { DashboardSummary } from "./types/dashboard";
@@ -169,6 +169,14 @@ function setupFullMockIPC() {
 }
 
 describe("App navigation, screens, settings sharing, and print root", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    window.localStorage.clear();
+  });
+
   it("renders sidebar navigation for all 4 screens and navigates cleanly", async () => {
     const user = userEvent.setup();
     setupFullMockIPC();
@@ -233,5 +241,26 @@ describe("App navigation, screens, settings sharing, and print root", () => {
     const printRoot = container.querySelector(".print-only-root");
     expect(printRoot).toBeInTheDocument();
     expect(printRoot?.closest(".no-print")).toBeNull();
+  });
+
+  it("synchronizes selected print layout between modal toggle and print-only-root and persists preference", async () => {
+    const user = userEvent.setup();
+    setupFullMockIPC();
+
+    const { container } = render(<App />);
+
+    const nav = screen.getByRole("navigation", { name: /Navegação principal/i });
+    await user.click(within(nav).getByRole("button", { name: "Ordens de Serviço" }));
+    const printButton = await screen.findByRole("button", { name: /Imprimir \/ PDF/i });
+    await user.click(printButton);
+
+    const printRoot = container.querySelector(".print-only-root");
+    expect(printRoot?.querySelector('[data-print-layout="classic"]')).toBeInTheDocument();
+
+    const radioGroup = screen.getByRole("radiogroup", { name: "Modelo de layout de impressão" });
+    await user.click(within(radioGroup).getByRole("radio", { name: "Cartões (WhatsApp)" }));
+
+    expect(printRoot?.querySelector('[data-print-layout="cards"]')).toBeInTheDocument();
+    expect(window.localStorage.getItem("oficina:print-layout")).toBe("cards");
   });
 });
