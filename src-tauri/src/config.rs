@@ -27,6 +27,8 @@ pub struct AppConfig {
     pub active_database_path: Option<String>,
     #[serde(default)]
     pub recent_databases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simples_api_key: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -35,6 +37,7 @@ impl Default for AppConfig {
             version: CURRENT_CONFIG_VERSION,
             active_database_path: None,
             recent_databases: Vec::new(),
+            simples_api_key: None,
         }
     }
 }
@@ -172,6 +175,14 @@ pub fn load_app_config(config_path: &Path) -> (AppConfig, Option<String>) {
         }
     });
     parsed.recent_databases = normalize_recent_list(parsed.recent_databases, None);
+    parsed.simples_api_key = parsed.simples_api_key.and_then(|raw| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    });
 
     (parsed, None)
 }
@@ -446,6 +457,29 @@ impl DatabaseConfigState {
         runtime.config = next_config;
         Ok(runtime.to_status())
     }
+
+    pub fn simples_api_key(&self) -> AppResult<Option<String>> {
+        let runtime = self.lock_runtime()?;
+        Ok(runtime.config.simples_api_key.clone())
+    }
+
+    pub fn set_simples_api_key(&self, raw_key: Option<String>) -> AppResult<Option<String>> {
+        let normalized = raw_key.and_then(|raw| {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        });
+
+        let mut runtime = self.lock_runtime()?;
+        let mut next_config = runtime.config.clone();
+        next_config.simples_api_key.clone_from(&normalized);
+        save_app_config(&runtime.config_path, &next_config)?;
+        runtime.config = next_config;
+        Ok(normalized)
+    }
 }
 
 fn build_next_config(
@@ -461,6 +495,7 @@ fn build_next_config(
                 runtime.config.recent_databases.clone(),
                 Some(&runtime.default_db_path),
             ),
+            simples_api_key: runtime.config.simples_api_key.clone(),
         }
     } else {
         AppConfig {
@@ -471,6 +506,7 @@ fn build_next_config(
                 cleaned_target,
                 &runtime.default_db_path,
             ),
+            simples_api_key: runtime.config.simples_api_key.clone(),
         }
     }
 }
@@ -521,6 +557,7 @@ mod tests {
             version: CURRENT_CONFIG_VERSION,
             active_database_path: Some(with_duplicates[0].clone()),
             recent_databases: normalize_recent_list(with_duplicates, None),
+            simples_api_key: None,
         };
         save_app_config(&config_path, &config)?;
 
@@ -673,6 +710,52 @@ mod tests {
 
         let cleaned_status = fallback_config.remove_recent(&filial_path.to_string_lossy())?;
         assert_eq!(cleaned_status.recent_databases.len(), 0);
+
+        Ok(())
+    }
+
+    #[test]
+    fn simples_api_key_persists_trims_and_survives_database_switch() -> TestResult {
+        let data_dir = tempfile::tempdir()?;
+        let external_dir = tempfile::tempdir()?;
+
+        let (config_state, conn) = DatabaseConfigState::init_from_data_dir(data_dir.path())?;
+        let db_state = DbState::new(conn);
+
+        assert_eq!(config_state.simples_api_key()?, None);
+
+        let saved = config_state.set_simples_api_key(Some("  sk_live_test_123  ".to_string()))?;
+        assert_eq!(saved.as_deref(), Some("sk_live_test_123"));
+        assert_eq!(
+            config_state.simples_api_key()?.as_deref(),
+            Some("sk_live_test_123")
+        );
+
+        let filial_path = external_dir.path().join("filial-api.db");
+        config_state.create_and_switch(&db_state, &filial_path.to_string_lossy())?;
+        assert_eq!(
+            config_state.simples_api_key()?.as_deref(),
+            Some("sk_live_test_123")
+        );
+
+        config_state.reset_to_default(&db_state)?;
+        assert_eq!(
+            config_state.simples_api_key()?.as_deref(),
+            Some("sk_live_test_123")
+        );
+
+        drop(db_state);
+        drop(config_state);
+
+        let (reloaded_config, _conn) = DatabaseConfigState::init_from_data_dir(data_dir.path())?;
+        assert_eq!(
+            reloaded_config.simples_api_key()?.as_deref(),
+            Some("sk_live_test_123")
+        );
+
+        let cleared = reloaded_config.set_simples_api_key(Some("   ".to_string()))?;
+        assert_eq!(cleared, None);
+        assert_eq!(reloaded_config.simples_api_key()?, None);
 
         Ok(())
     }

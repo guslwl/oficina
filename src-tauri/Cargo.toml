@@ -25,9 +25,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.35", features = ["bundled"] }
 thiserror = "2"
+reqwest = { version = "0.13", features = ["json"] }
+tokio = { version = "1", features = ["time"] }
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "net", "io-util"] }
 
 [lints.rust]
 unsafe_code = "forbid"
