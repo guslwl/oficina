@@ -54,6 +54,7 @@ export interface ServiceOrdersPageProps {
   onPrintOrder: (detail: ServiceOrderDetail) => void;
   initialContext?: ScreenNavigationContext | null;
   onConsumeContext?: () => void;
+  refreshVersion?: number;
 }
 
 interface OrderFormState {
@@ -397,6 +398,7 @@ export function ServiceOrdersPage({
   onPrintOrder,
   initialContext,
   onConsumeContext,
+  refreshVersion,
 }: ServiceOrdersPageProps) {
   const { showToast } = useToast();
 
@@ -539,6 +541,14 @@ export function ServiceOrdersPage({
   useEffect(() => {
     void loadVehicles();
   }, [loadVehicles]);
+
+  useEffect(() => {
+    if (!refreshVersion) {
+      return;
+    }
+    void loadOrders();
+    void loadVehicles();
+  }, [refreshVersion, loadOrders, loadVehicles]);
 
   const loadClientsForModal = useCallback(async () => {
     try {

@@ -24,6 +24,7 @@ import { formatCurrencyCents } from "../utils/money";
 
 export interface DashboardPageProps {
   onNavigate: NavigateHandler;
+  refreshVersion?: number;
 }
 
 interface KpiCardConfig {
@@ -178,7 +179,7 @@ function DashboardSkeleton() {
   );
 }
 
-export function DashboardPage({ onNavigate }: DashboardPageProps) {
+export function DashboardPage({ onNavigate, refreshVersion }: DashboardPageProps) {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -221,6 +222,13 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
       mountedRef.current = false;
     };
   }, [loadSummary]);
+
+  useEffect(() => {
+    if (!refreshVersion) {
+      return;
+    }
+    void loadSummary();
+  }, [refreshVersion, loadSummary]);
 
   const operationalCards: KpiCardConfig[] = summary
     ? [

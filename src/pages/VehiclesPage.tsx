@@ -47,6 +47,7 @@ export interface VehiclesPageProps {
   onNavigate?: NavigateHandler;
   initialContext?: ScreenNavigationContext | null;
   onConsumeContext?: () => void;
+  refreshVersion?: number;
 }
 
 interface VehicleFormState {
@@ -88,6 +89,7 @@ export function VehiclesPage({
   onNavigate,
   initialContext,
   onConsumeContext,
+  refreshVersion,
 }: VehiclesPageProps = {}) {
   const { showToast } = useToast();
   const plateHintId = useId();
@@ -252,6 +254,21 @@ export function VehiclesPage({
   useEffect(() => {
     void loadVehiclesData(debouncedSearch, showArchived, clientIdFilter);
   }, [loadVehiclesData, debouncedSearch, showArchived, clientIdFilter]);
+
+  useEffect(() => {
+    if (!refreshVersion) {
+      return;
+    }
+    void loadVehiclesData(debouncedSearch, showArchived, clientIdFilter);
+    void loadClientsList();
+  }, [
+    refreshVersion,
+    loadVehiclesData,
+    loadClientsList,
+    debouncedSearch,
+    showArchived,
+    clientIdFilter,
+  ]);
 
   function clearFieldError(field: string) {
     setFieldErrors((prev) => {
