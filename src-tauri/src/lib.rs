@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod config;
 pub mod db;
 pub mod error;
 pub mod models;
@@ -34,16 +35,24 @@ impl DbState {
 #[allow(clippy::expect_used)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&data_dir)?;
-            let db_path = data_dir.join("oficina.db");
-            let conn = db::open_db(&db_path)?;
+            let (config_state, conn) = config::DatabaseConfigState::init_from_data_dir(&data_dir)?;
             app.manage(DbState::new(conn));
+            app.manage(config_state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::database::get_database_status,
+            commands::database::switch_database,
+            commands::database::create_database,
+            commands::database::reset_to_default_database,
+            commands::database::remove_recent_database,
+            commands::database::pick_database_file,
+            commands::database::pick_new_database_file,
+            commands::database::open_database_folder,
             commands::settings::get_workshop_settings,
             commands::settings::update_workshop_settings,
             commands::clients::list_clients,

@@ -1,5 +1,6 @@
 import { Menu, Wrench } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { DatabaseStatus } from "../../types/database";
 import { type AppScreen, SCREEN_TITLES, Sidebar } from "./Sidebar";
 
 export interface AppLayoutProps {
@@ -8,6 +9,14 @@ export interface AppLayoutProps {
   onOpenSettings: () => void;
   workshopName?: string;
   settingsIncomplete?: boolean;
+  databaseStatus?: DatabaseStatus | null;
+  databaseBusy?: boolean;
+  onOpenExistingDatabase?: () => Promise<void> | void;
+  onCreateNewDatabase?: () => Promise<void> | void;
+  onSwitchDatabasePath?: (path: string) => Promise<void> | void;
+  onResetToDefaultDatabase?: () => Promise<void> | void;
+  onRemoveRecentDatabase?: (path: string) => Promise<void> | void;
+  onOpenDatabaseFolder?: () => Promise<void> | void;
   children: ReactNode;
 }
 
@@ -17,6 +26,14 @@ export function AppLayout({
   onOpenSettings,
   workshopName,
   settingsIncomplete = false,
+  databaseStatus = null,
+  databaseBusy = false,
+  onOpenExistingDatabase,
+  onCreateNewDatabase,
+  onSwitchDatabasePath,
+  onResetToDefaultDatabase,
+  onRemoveRecentDatabase,
+  onOpenDatabaseFolder,
   children,
 }: AppLayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -72,6 +89,14 @@ export function AppLayout({
         onOpenSettings={onOpenSettings}
         workshopName={workshopName}
         settingsIncomplete={settingsIncomplete}
+        databaseStatus={databaseStatus}
+        databaseBusy={databaseBusy}
+        onOpenExistingDatabase={onOpenExistingDatabase}
+        onCreateNewDatabase={onCreateNewDatabase}
+        onSwitchDatabasePath={onSwitchDatabasePath}
+        onResetToDefaultDatabase={onResetToDefaultDatabase}
+        onRemoveRecentDatabase={onRemoveRecentDatabase}
+        onOpenDatabaseFolder={onOpenDatabaseFolder}
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
         mobileMenuButtonRef={mobileMenuButtonRef}

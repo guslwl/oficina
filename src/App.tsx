@@ -1,6 +1,16 @@
-import { AlertCircle, Wrench } from "lucide-react";
+import { AlertCircle, AlertTriangle, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
+import {
+  createDatabase,
+  getDatabaseStatus,
+  openDatabaseFolder,
+  pickDatabaseFile,
+  pickNewDatabaseFile,
+  removeRecentDatabase,
+  resetToDefaultDatabase,
+  switchDatabase,
+} from "./api/database";
 import { getWorkshopSettings } from "./api/settings";
 import { AppLayout } from "./components/layout/AppLayout";
 import { type AppScreen, SCREEN_TITLES } from "./components/layout/Sidebar";
@@ -18,6 +28,7 @@ import { ClientsPage } from "./pages/ClientsPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ServiceOrdersPage } from "./pages/ServiceOrdersPage";
 import { VehiclesPage } from "./pages/VehiclesPage";
+import type { DatabaseStatus } from "./types/database";
 import { AppError } from "./types/error";
 import type { NavigateHandler, ScreenNavigationContext } from "./types/navigation";
 import type { ServiceOrderDetail } from "./types/serviceOrder";
@@ -46,6 +57,10 @@ function AppShell() {
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [databaseStatus, setDatabaseStatus] = useState<DatabaseStatus | null>(null);
+  const [databaseBusy, setDatabaseBusy] = useState(false);
+  const [dbSessionKey, setDbSessionKey] = useState(0);
+  const [startupWarningDismissed, setStartupWarningDismissed] = useState(false);
   const [printDetail, setPrintDetail] = useState<ServiceOrderDetail | null>(null);
   const [printLayout, setPrintLayout] = useState<ServiceOrderPrintLayout>(() =>
     loadSavedPrintLayout(),
@@ -95,6 +110,225 @@ function AppShell() {
   useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
+
+  const loadDatabaseStatus = useCallback(async () => {
+    try {
+      const status = await getDatabaseStatus();
+      if (!isMountedRef.current || !status) {
+        return;
+      }
+      setDatabaseStatus(status);
+    } catch {
+      // Non-fatal on startup; database switcher stays hidden if status is unavailable
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDatabaseStatus();
+  }, [loadDatabaseStatus]);
+
+  const applyDatabaseChange = useCallback(
+    (nextStatus: DatabaseStatus, successMessage: string) => {
+      setDatabaseStatus(nextStatus);
+      setStartupWarningDismissed(false);
+      setDbSessionKey((prev) => prev + 1);
+      setNavContext(null);
+      setPrintDetail(null);
+      setSettingsModalOpen(false);
+      setOnboardingDismissed(false);
+      void loadSettings();
+      showToast({
+        message: successMessage,
+        variant: "success",
+      });
+    },
+    [loadSettings, showToast],
+  );
+
+  const handleOpenExistingDatabase = useCallback(async () => {
+    if (databaseBusy) {
+      return;
+    }
+    setDatabaseBusy(true);
+    try {
+      const picked = await pickDatabaseFile();
+      if (!picked || !isMountedRef.current) {
+        return;
+      }
+      const nextStatus = await switchDatabase(picked);
+      if (!isMountedRef.current) {
+        return;
+      }
+      applyDatabaseChange(
+        nextStatus,
+        `Banco de dados "${nextStatus.fileName}" aberto com sucesso.`,
+      );
+    } catch (error) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      showToast({
+        message:
+          error instanceof AppError
+            ? error.message
+            : "Não foi possível abrir o banco de dados selecionado.",
+        variant: "error",
+      });
+    } finally {
+      if (isMountedRef.current) {
+        setDatabaseBusy(false);
+      }
+    }
+  }, [databaseBusy, applyDatabaseChange, showToast]);
+
+  const handleCreateNewDatabase = useCallback(async () => {
+    if (databaseBusy) {
+      return;
+    }
+    setDatabaseBusy(true);
+    try {
+      const picked = await pickNewDatabaseFile();
+      if (!picked || !isMountedRef.current) {
+        return;
+      }
+      const nextStatus = await createDatabase(picked);
+      if (!isMountedRef.current) {
+        return;
+      }
+      applyDatabaseChange(
+        nextStatus,
+        `Novo banco de dados "${nextStatus.fileName}" criado e aberto.`,
+      );
+    } catch (error) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      showToast({
+        message:
+          error instanceof AppError
+            ? error.message
+            : "Não foi possível criar o novo banco de dados.",
+        variant: "error",
+      });
+    } finally {
+      if (isMountedRef.current) {
+        setDatabaseBusy(false);
+      }
+    }
+  }, [databaseBusy, applyDatabaseChange, showToast]);
+
+  const handleSwitchDatabasePath = useCallback(
+    async (path: string) => {
+      if (databaseBusy) {
+        return;
+      }
+      setDatabaseBusy(true);
+      try {
+        const nextStatus = await switchDatabase(path);
+        if (!isMountedRef.current) {
+          return;
+        }
+        applyDatabaseChange(
+          nextStatus,
+          `Banco de dados "${nextStatus.fileName}" aberto com sucesso.`,
+        );
+      } catch (error) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        showToast({
+          message:
+            error instanceof AppError
+              ? error.message
+              : "Não foi possível abrir o banco de dados selecionado.",
+          variant: "error",
+        });
+      } finally {
+        if (isMountedRef.current) {
+          setDatabaseBusy(false);
+        }
+      }
+    },
+    [databaseBusy, applyDatabaseChange, showToast],
+  );
+
+  const handleResetToDefaultDatabase = useCallback(async () => {
+    if (databaseBusy) {
+      return;
+    }
+    setDatabaseBusy(true);
+    try {
+      const nextStatus = await resetToDefaultDatabase();
+      if (!isMountedRef.current) {
+        return;
+      }
+      applyDatabaseChange(nextStatus, "Banco de dados padrão restaurado.");
+    } catch (error) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      showToast({
+        message:
+          error instanceof AppError
+            ? error.message
+            : "Não foi possível retornar para o banco de dados padrão.",
+        variant: "error",
+      });
+    } finally {
+      if (isMountedRef.current) {
+        setDatabaseBusy(false);
+      }
+    }
+  }, [databaseBusy, applyDatabaseChange, showToast]);
+
+  const handleRemoveRecentDatabase = useCallback(
+    async (path: string) => {
+      if (databaseBusy) {
+        return;
+      }
+      setDatabaseBusy(true);
+      try {
+        const nextStatus = await removeRecentDatabase(path);
+        if (!isMountedRef.current) {
+          return;
+        }
+        setDatabaseStatus(nextStatus);
+      } catch (error) {
+        if (!isMountedRef.current) {
+          return;
+        }
+        showToast({
+          message:
+            error instanceof AppError
+              ? error.message
+              : "Não foi possível remover o item dos recentes.",
+          variant: "error",
+        });
+      } finally {
+        if (isMountedRef.current) {
+          setDatabaseBusy(false);
+        }
+      }
+    },
+    [databaseBusy, showToast],
+  );
+
+  const handleOpenDatabaseFolder = useCallback(async () => {
+    try {
+      await openDatabaseFolder();
+    } catch (error) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      showToast({
+        message:
+          error instanceof AppError
+            ? error.message
+            : "Não foi possível abrir a pasta do banco de dados.",
+        variant: "error",
+      });
+    }
+  }, [showToast]);
 
   const handleNavigate: NavigateHandler = useCallback((screen, context) => {
     setActiveScreen(screen);
@@ -159,7 +393,41 @@ function AppShell() {
           onOpenSettings={handleOpenSettings}
           workshopName={workshopDisplayName}
           settingsIncomplete={settingsIncomplete}
+          databaseStatus={databaseStatus}
+          databaseBusy={databaseBusy}
+          onOpenExistingDatabase={handleOpenExistingDatabase}
+          onCreateNewDatabase={handleCreateNewDatabase}
+          onSwitchDatabasePath={handleSwitchDatabasePath}
+          onResetToDefaultDatabase={handleResetToDefaultDatabase}
+          onRemoveRecentDatabase={handleRemoveRecentDatabase}
+          onOpenDatabaseFolder={handleOpenDatabaseFolder}
         >
+          {databaseStatus?.startupWarning && !startupWarningDismissed ? (
+            <div
+              role="alert"
+              className="no-print mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+            >
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <p className="font-medium">Aviso sobre o banco de dados</p>
+                  <p className="text-xs text-amber-800">{databaseStatus.startupWarning}</p>
+                </div>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setStartupWarningDismissed(true)}
+                className="text-amber-900 hover:bg-amber-100"
+              >
+                Dispensar
+              </Button>
+            </div>
+          ) : null}
+
           {settingsStatus === "error" ? (
             <div
               role="alert"
@@ -212,28 +480,30 @@ function AppShell() {
             </section>
           ) : null}
 
-          {activeScreen === "dashboard" ? <DashboardPage onNavigate={handleNavigate} /> : null}
-          {activeScreen === "service_orders" ? (
-            <ServiceOrdersPage
-              onPrintOrder={handleOpenPrintOrder}
-              initialContext={navContext}
-              onConsumeContext={handleConsumeContext}
-            />
-          ) : null}
-          {activeScreen === "clients" ? (
-            <ClientsPage
-              onNavigate={handleNavigate}
-              initialContext={navContext}
-              onConsumeContext={handleConsumeContext}
-            />
-          ) : null}
-          {activeScreen === "vehicles" ? (
-            <VehiclesPage
-              onNavigate={handleNavigate}
-              initialContext={navContext}
-              onConsumeContext={handleConsumeContext}
-            />
-          ) : null}
+          <div key={dbSessionKey}>
+            {activeScreen === "dashboard" ? <DashboardPage onNavigate={handleNavigate} /> : null}
+            {activeScreen === "service_orders" ? (
+              <ServiceOrdersPage
+                onPrintOrder={handleOpenPrintOrder}
+                initialContext={navContext}
+                onConsumeContext={handleConsumeContext}
+              />
+            ) : null}
+            {activeScreen === "clients" ? (
+              <ClientsPage
+                onNavigate={handleNavigate}
+                initialContext={navContext}
+                onConsumeContext={handleConsumeContext}
+              />
+            ) : null}
+            {activeScreen === "vehicles" ? (
+              <VehiclesPage
+                onNavigate={handleNavigate}
+                initialContext={navContext}
+                onConsumeContext={handleConsumeContext}
+              />
+            ) : null}
+          </div>
         </AppLayout>
 
         <ServiceOrderPrintModal

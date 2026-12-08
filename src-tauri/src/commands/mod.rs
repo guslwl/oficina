@@ -1,5 +1,6 @@
 pub mod clients;
 pub mod dashboard;
+pub mod database;
 pub mod service_orders;
 pub mod settings;
 pub mod vehicles;

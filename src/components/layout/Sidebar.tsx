@@ -1,5 +1,7 @@
 import { Car, ClipboardList, LayoutDashboard, Settings, Users, Wrench, X } from "lucide-react";
 import { type RefObject, useEffect, useRef } from "react";
+import type { DatabaseStatus } from "../../types/database";
+import { DatabaseSwitcher } from "../database/DatabaseSwitcher";
 
 export type AppScreen = "dashboard" | "service_orders" | "clients" | "vehicles";
 
@@ -59,6 +61,14 @@ export interface SidebarProps {
   onOpenSettings: () => void;
   workshopName?: string;
   settingsIncomplete?: boolean;
+  databaseStatus?: DatabaseStatus | null;
+  databaseBusy?: boolean;
+  onOpenExistingDatabase?: () => Promise<void> | void;
+  onCreateNewDatabase?: () => Promise<void> | void;
+  onSwitchDatabasePath?: (path: string) => Promise<void> | void;
+  onResetToDefaultDatabase?: () => Promise<void> | void;
+  onRemoveRecentDatabase?: (path: string) => Promise<void> | void;
+  onOpenDatabaseFolder?: () => Promise<void> | void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   mobileMenuButtonRef?: RefObject<HTMLButtonElement | null>;
@@ -70,6 +80,14 @@ export function Sidebar({
   onOpenSettings,
   workshopName,
   settingsIncomplete = false,
+  databaseStatus = null,
+  databaseBusy = false,
+  onOpenExistingDatabase,
+  onCreateNewDatabase,
+  onSwitchDatabasePath,
+  onResetToDefaultDatabase,
+  onRemoveRecentDatabase,
+  onOpenDatabaseFolder,
   mobileOpen,
   onCloseMobile,
   mobileMenuButtonRef,
@@ -223,7 +241,26 @@ export function Sidebar({
           })}
         </nav>
 
-        <div className="border-t border-slate-800 p-3">
+        <div className="space-y-1.5 border-t border-slate-800 p-3">
+          {databaseStatus &&
+          onOpenExistingDatabase &&
+          onCreateNewDatabase &&
+          onSwitchDatabasePath &&
+          onResetToDefaultDatabase &&
+          onRemoveRecentDatabase &&
+          onOpenDatabaseFolder ? (
+            <DatabaseSwitcher
+              status={databaseStatus}
+              busy={databaseBusy}
+              onOpenExisting={onOpenExistingDatabase}
+              onCreateNew={onCreateNewDatabase}
+              onSwitchToPath={onSwitchDatabasePath}
+              onResetToDefault={onResetToDefaultDatabase}
+              onRemoveRecent={onRemoveRecentDatabase}
+              onOpenFolder={onOpenDatabaseFolder}
+              onActionComplete={isMobile ? onCloseMobile : undefined}
+            />
+          ) : null}
           <button
             type="button"
             onClick={handleSettingsClick}

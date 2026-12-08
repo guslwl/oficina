@@ -1,17 +1,130 @@
 pub mod migrations;
 
+use std::collections::HashSet;
+use std::io::Read;
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use migrations::{CURRENT_SCHEMA_VERSION, MIGRATION_V1_SQL, MIGRATION_V2_SQL};
+
+const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
+const REQUIRED_TABLES: [&str; 5] = [
+    "clients",
+    "vehicles",
+    "service_orders",
+    "service_order_items",
+    "workshop_settings",
+];
 
 pub fn open_db(path: &Path) -> AppResult<Connection> {
     let mut conn = Connection::open(path)?;
     configure_connection(&conn)?;
     run_migrations(&mut conn)?;
     Ok(conn)
+}
+
+pub fn checkpoint_wal(conn: &Connection) {
+    let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+}
+
+pub fn open_existing_db(path: &Path) -> AppResult<Connection> {
+    if !path.is_file() {
+        return Err(AppError::not_found(
+            "Arquivo de banco de dados não encontrado.",
+        ));
+    }
+
+    let mut file = std::fs::File::open(path).map_err(|err| {
+        AppError::validation_general(format!(
+            "Não foi possível ler o arquivo de banco de dados: {err}"
+        ))
+    })?;
+    let mut header = [0_u8; 16];
+    if file.read_exact(&mut header).is_err() || &header != SQLITE_HEADER {
+        return Err(AppError::validation_general(
+            "O arquivo selecionado não é um banco de dados SQLite válido.",
+        ));
+    }
+    drop(file);
+
+    let mut conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+
+    let quick_check: String = conn
+        .pragma_query_value(None, "quick_check", |row| row.get(0))
+        .map_err(|_| {
+            AppError::validation_general(
+                "O arquivo selecionado não é um banco de dados SQLite válido.",
+            )
+        })?;
+    if !quick_check.eq_ignore_ascii_case("ok") {
+        return Err(AppError::validation_general(
+            "O arquivo de banco de dados selecionado está corrompido.",
+        ));
+    }
+
+    let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > CURRENT_SCHEMA_VERSION {
+        return Err(AppError::validation_general(format!(
+            "Este banco foi criado em uma versão mais recente do aplicativo (versão {version}). Atualize o aplicativo para abri-lo."
+        )));
+    }
+    if version == 0 {
+        return Err(AppError::validation_general(
+            "Este arquivo SQLite não corresponde a um banco de dados do sistema Oficina.",
+        ));
+    }
+
+    let existing_tables = {
+        let mut stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut tables = HashSet::new();
+        for row in rows {
+            tables.insert(row?);
+        }
+        tables
+    };
+
+    if !REQUIRED_TABLES
+        .iter()
+        .all(|table| existing_tables.contains(*table))
+    {
+        return Err(AppError::validation_general(
+            "Este arquivo SQLite não corresponde a um banco de dados do sistema Oficina.",
+        ));
+    }
+
+    configure_connection(&conn)?;
+    run_migrations(&mut conn)?;
+    Ok(conn)
+}
+
+pub fn create_new_db(path: &Path) -> AppResult<Connection> {
+    if path.as_os_str().is_empty() {
+        return Err(AppError::validation_general(
+            "Informe um caminho válido para o novo banco de dados.",
+        ));
+    }
+    if path.exists() {
+        return Err(AppError::conflict(
+            "Já existe um arquivo neste caminho. Escolha outro nome ou use 'Abrir outro banco de dados'.",
+        ));
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|err| {
+            AppError::database(format!(
+                "Não foi possível criar a pasta do banco de dados: {err}"
+            ))
+        })?;
+    }
+
+    open_db(path)
 }
 
 pub fn open_in_memory_db() -> AppResult<Connection> {
@@ -306,6 +419,89 @@ mod tests {
 
         let fk_enabled: i64 = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
         assert_eq!(fk_enabled, 1);
+
+        Ok(())
+    }
+
+    #[test]
+    fn open_existing_db_validates_and_migrates_safely() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+
+        // 1. Missing file -> NOT_FOUND and not created
+        let missing_path = dir.path().join("missing.db");
+        let Err(missing_err) = open_existing_db(&missing_path) else {
+            return Err("expected missing file error".into());
+        };
+        assert_eq!(missing_err.payload().code, "NOT_FOUND");
+        assert!(!missing_path.exists());
+
+        // 2. Non-SQLite file -> VALIDATION_ERROR and contents untouched
+        let text_path = dir.path().join("notes.db");
+        std::fs::write(&text_path, b"not a sqlite database at all")?;
+        let Err(text_err) = open_existing_db(&text_path) else {
+            return Err("expected non-sqlite rejection".into());
+        };
+        assert_eq!(text_err.payload().code, "VALIDATION_ERROR");
+        assert_eq!(std::fs::read(&text_path)?, b"not a sqlite database at all");
+
+        // 3. Foreign SQLite DB -> VALIDATION_ERROR and not mutated
+        let foreign_path = dir.path().join("foreign.db");
+        {
+            let foreign_conn = Connection::open(&foreign_path)?;
+            foreign_conn.execute_batch("CREATE TABLE other_app (id INTEGER PRIMARY KEY);")?;
+        }
+        let Err(foreign_err) = open_existing_db(&foreign_path) else {
+            return Err("expected foreign sqlite rejection".into());
+        };
+        assert_eq!(foreign_err.payload().code, "VALIDATION_ERROR");
+        {
+            let foreign_check = Connection::open(&foreign_path)?;
+            let version: u32 =
+                foreign_check.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            assert_eq!(version, 0);
+        }
+
+        // 4. Future schema version -> VALIDATION_ERROR
+        let future_path = dir.path().join("future.db");
+        {
+            let future_conn = open_db(&future_path)?;
+            future_conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 1)?;
+        }
+        let Err(future_err) = open_existing_db(&future_path) else {
+            return Err("expected future schema rejection".into());
+        };
+        assert_eq!(future_err.payload().code, "VALIDATION_ERROR");
+
+        // 5. Valid v1 DB -> migrates to v2
+        let v1_path = dir.path().join("legacy_v1.db");
+        {
+            let v1_conn = Connection::open(&v1_path)?;
+            v1_conn.execute_batch(MIGRATION_V1_SQL)?;
+            v1_conn.pragma_update(None, "user_version", 1u32)?;
+        }
+        let migrated = open_existing_db(&v1_path)?;
+        let migrated_version: u32 =
+            migrated.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        assert_eq!(migrated_version, CURRENT_SCHEMA_VERSION);
+
+        Ok(())
+    }
+
+    #[test]
+    fn create_new_db_initializes_schema_and_rejects_existing_file()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let new_path = dir.path().join("nested").join("filial.db");
+
+        let conn = create_new_db(&new_path)?;
+        let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
+        drop(conn);
+
+        let Err(conflict_err) = create_new_db(&new_path) else {
+            return Err("expected conflict on existing file".into());
+        };
+        assert_eq!(conflict_err.payload().code, "CONFLICT");
 
         Ok(())
     }
