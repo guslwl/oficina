@@ -18,7 +18,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   release:
-    name: Build & Release (Windows)
+    name: Build & Release (Windows portable)
     needs: checks
     runs-on: windows-latest
     permissions:
@@ -102,7 +102,7 @@ jobs:
             throw "npm ci failed with exit code $LASTEXITCODE"
           }
 
-      - name: Build Windows installers & binary
+      - name: Build Windows portable binary (no installers)
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -112,7 +112,7 @@ jobs:
           $overrideJson = @{ version = $env:RELEASE_VERSION } | ConvertTo-Json -Compress
           [System.IO.File]::WriteAllText($configPath, $overrideJson, [System.Text.UTF8Encoding]::new($false))
 
-          npx tauri build --ci --bundles msi,nsis --config "$configPath"
+          npx tauri build --ci --no-bundle --config "$configPath"
           if ($LASTEXITCODE -ne 0) {
             throw "tauri build failed with exit code $LASTEXITCODE"
           }
@@ -130,28 +130,17 @@ jobs:
           }
           New-Item -Path $assetsDir -ItemType Directory -Force | Out-Null
 
-          $nsisFiles = @(Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*.exe" -File)
-          if ($nsisFiles.Count -lt 1) {
-            throw "No NSIS installer (.exe) found in src-tauri/target/release/bundle/nsis"
-          }
-          foreach ($file in $nsisFiles) {
-            Copy-Item -Path $file.FullName -Destination $assetsDir
-          }
-
-          $msiFiles = @(Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter "*.msi" -File)
-          if ($msiFiles.Count -lt 1) {
-            throw "No MSI installer (.msi) found in src-tauri/target/release/bundle/msi"
-          }
-          foreach ($file in $msiFiles) {
-            Copy-Item -Path $file.FullName -Destination $assetsDir
-          }
-
           $portableSource = Join-Path "src-tauri/target/release" "$($env:PRODUCT_NAME).exe"
           if (-not (Test-Path $portableSource -PathType Leaf)) {
             throw "Portable executable not found at $portableSource"
           }
           $portableTarget = Join-Path $assetsDir "$($env:PRODUCT_NAME)_$($env:RELEASE_VERSION)_x64-portable.exe"
           Copy-Item -Path $portableSource -Destination $portableTarget
+
+          # Stable-named copy so https://github.com/<repo>/releases/latest/download/<PRODUCT_NAME>_x64-portable.exe
+          # always resolves to the newest portable build (used by the landing page).
+          $stableTarget = Join-Path $assetsDir "$($env:PRODUCT_NAME)_x64-portable.exe"
+          Copy-Item -Path $portableSource -Destination $stableTarget
 
           Write-Host "Staged release assets:"
           Get-ChildItem -Path $assetsDir -File | Sort-Object Name | ForEach-Object {
