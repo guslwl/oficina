@@ -3,14 +3,17 @@ import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 
 import {
   getIntegrationBalance,
   getMcpServerStatus,
+  getPortalServerStatus,
   getSimplesApiKey,
   setSimplesApiKey,
   updateMcpSettings,
+  updatePortalSettings,
   updateWorkshopSettings,
 } from "../../api/settings";
 import { AppError } from "../../types/error";
 import type {
   McpServerStatus,
+  PortalServerStatus,
   UpdateWorkshopSettingsInput,
   WorkshopSettings,
 } from "../../types/settings";
@@ -87,6 +90,31 @@ const DEFAULT_MCP_STATUS: McpServerStatus = {
   lastError: null,
 };
 
+const DEFAULT_PORTAL_STATUS: PortalServerStatus = {
+  enabled: false,
+  port: 47822,
+  running: false,
+  url: "http://127.0.0.1:47822",
+  hasPassword: false,
+  lastError: null,
+};
+
+export function buildCloudflaredCommand(port: number): string {
+  return `cloudflared tunnel --url http://127.0.0.1:${port}`;
+}
+
+function parsePortInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) {
+    return null;
+  }
+  return parsed;
+}
+
 export function buildMcpSetupPrompt(port: number): string {
   const baseUrl = `http://127.0.0.1:${port}`;
   const mcpUrl = `${baseUrl}/mcp`;
@@ -131,6 +159,11 @@ export function WorkshopSettingsModal({
   const mcpPortInputId = useId();
   const mcpEnabledInputId = useId();
   const mcpReadOnlyInputId = useId();
+  const portalPortInputId = useId();
+  const portalEnabledInputId = useId();
+  const portalPasswordInputId = useId();
+  const portalPasswordErrorId = `${portalPasswordInputId}-error`;
+  const portalPasswordHintId = `${portalPasswordInputId}-hint`;
   const [legalName, setLegalName] = useState(settings.legalName);
   const [tradeName, setTradeName] = useState(settings.tradeName ?? "");
   const [cnpj, setCnpj] = useState(settings.cnpj);
@@ -150,6 +183,16 @@ export function WorkshopSettingsModal({
     readOnly: true,
   });
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [portalStatus, setPortalStatus] = useState<PortalServerStatus>(DEFAULT_PORTAL_STATUS);
+  const [portalEnabled, setPortalEnabled] = useState(false);
+  const [portalPort, setPortalPort] = useState("47822");
+  const [portalPassword, setPortalPassword] = useState("");
+  const [showPortalPassword, setShowPortalPassword] = useState(false);
+  const [initialPortalSnapshot, setInitialPortalSnapshot] = useState({
+    enabled: false,
+    port: "47822",
+  });
+  const [copiedCloudflared, setCopiedCloudflared] = useState(false);
   const [balanceState, setBalanceState] = useState<
     | { status: "idle" }
     | { status: "loading" }
@@ -167,8 +210,10 @@ export function WorkshopSettingsModal({
   const isMountedRef = useRef(true);
   const apiKeyRequestIdRef = useRef(0);
   const mcpRequestIdRef = useRef(0);
+  const portalRequestIdRef = useRef(0);
   const balanceRequestIdRef = useRef(0);
   const copyTimerRef = useRef<number | null>(null);
+  const copyCloudflaredTimerRef = useRef<number | null>(null);
 
   const loadBalance = useCallback(async (overrideKey?: string | null) => {
     const requestId = ++balanceRequestIdRef.current;
@@ -205,6 +250,9 @@ export function WorkshopSettingsModal({
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
+      if (copyCloudflaredTimerRef.current !== null) {
+        window.clearTimeout(copyCloudflaredTimerRef.current);
+      }
     };
   }, []);
 
@@ -226,6 +274,13 @@ export function WorkshopSettingsModal({
       setMcpReadOnly(true);
       setInitialMcpSnapshot({ enabled: false, port: "47821", readOnly: true });
       setCopiedPrompt(false);
+      setPortalStatus(DEFAULT_PORTAL_STATUS);
+      setPortalEnabled(false);
+      setPortalPort("47822");
+      setPortalPassword("");
+      setShowPortalPassword(false);
+      setInitialPortalSnapshot({ enabled: false, port: "47822" });
+      setCopiedCloudflared(false);
       setBalanceState({ status: "idle" });
       balanceRequestIdRef.current += 1;
       setInitialBaseline(normalizeSnapshot(snapshot));
@@ -270,6 +325,29 @@ export function WorkshopSettingsModal({
         .catch(() => {
           // Keep default MCP state if status cannot be read
         });
+
+      const portalReqId = ++portalRequestIdRef.current;
+      void getPortalServerStatus()
+        .then((loadedStatus) => {
+          if (
+            !isMountedRef.current ||
+            portalRequestIdRef.current !== portalReqId ||
+            !loadedStatus
+          ) {
+            return;
+          }
+          const portStr = String(loadedStatus.port);
+          setPortalStatus(loadedStatus);
+          setPortalEnabled(loadedStatus.enabled);
+          setPortalPort(portStr);
+          setInitialPortalSnapshot({
+            enabled: loadedStatus.enabled,
+            port: portStr,
+          });
+        })
+        .catch(() => {
+          // Keep default portal state if status cannot be read
+        });
     }
     wasOpenRef.current = open;
   }, [open, settings, loadBalance]);
@@ -288,7 +366,11 @@ export function WorkshopSettingsModal({
     mcpEnabled !== initialMcpSnapshot.enabled ||
     mcpPort.trim() !== initialMcpSnapshot.port ||
     mcpReadOnly !== initialMcpSnapshot.readOnly;
-  const isDirty = workshopDirty || apiKeyDirty || mcpDirty;
+  const portalDirty =
+    portalEnabled !== initialPortalSnapshot.enabled ||
+    portalPort.trim() !== initialPortalSnapshot.port ||
+    portalPassword.trim().length > 0;
+  const isDirty = workshopDirty || apiKeyDirty || mcpDirty || portalDirty;
 
   function clearFieldError(field: string) {
     setConfirmDiscard(false);
@@ -313,18 +395,6 @@ export function WorkshopSettingsModal({
     onClose();
   }
 
-  function parseMcpPortInput(): number | null {
-    const trimmed = mcpPort.trim();
-    if (!/^\d+$/.test(trimmed)) {
-      return null;
-    }
-    const parsed = Number.parseInt(trimmed, 10);
-    if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) {
-      return null;
-    }
-    return parsed;
-  }
-
   async function handleCopyPrompt(text: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -343,6 +413,107 @@ export function WorkshopSettingsModal({
     }
   }
 
+  async function handleCopyCloudflared(command: string) {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopiedCloudflared(true);
+      if (copyCloudflaredTimerRef.current !== null) {
+        window.clearTimeout(copyCloudflaredTimerRef.current);
+      }
+      copyCloudflaredTimerRef.current = window.setTimeout(() => {
+        setCopiedCloudflared(false);
+      }, 2000);
+    } catch {
+      showToast({
+        message: "Não foi possível copiar para a área de transferência.",
+        variant: "error",
+      });
+    }
+  }
+
+  async function saveIntegrationAndPortalSettings(params: {
+    trimmedApiKey: string;
+    parsedMcpPort: number | null;
+    parsedPortalPort: number | null;
+    trimmedPortalPassword: string;
+  }): Promise<boolean> {
+    if (apiKeyDirty) {
+      try {
+        await setSimplesApiKey(params.trimmedApiKey || null);
+        setInitialSimplesApiKey(params.trimmedApiKey);
+      } catch (error) {
+        setErrorMessage(
+          error instanceof AppError
+            ? error.message
+            : "Não foi possível salvar a chave da integração.",
+        );
+        return false;
+      }
+    }
+
+    if (mcpDirty && params.parsedMcpPort !== null) {
+      try {
+        const updatedMcp = await updateMcpSettings({
+          enabled: mcpEnabled,
+          port: params.parsedMcpPort,
+          readOnly: mcpReadOnly,
+        });
+        setMcpStatus(updatedMcp);
+        setInitialMcpSnapshot({
+          enabled: updatedMcp.enabled,
+          port: String(updatedMcp.port),
+          readOnly: updatedMcp.readOnly,
+        });
+      } catch (error) {
+        if (error instanceof AppError) {
+          if (error.field === "port") {
+            setFieldErrors({ mcpPort: error.message });
+          } else if (error.field) {
+            setFieldErrors({ [error.field]: error.message });
+          } else {
+            setErrorMessage(error.message);
+          }
+        } else {
+          setErrorMessage("Não foi possível salvar as configurações do servidor MCP.");
+        }
+        return false;
+      }
+    }
+
+    if (portalDirty && params.parsedPortalPort !== null) {
+      try {
+        const updatedPortal = await updatePortalSettings({
+          enabled: portalEnabled,
+          port: params.parsedPortalPort,
+          password: params.trimmedPortalPassword.length > 0 ? params.trimmedPortalPassword : null,
+        });
+        setPortalStatus(updatedPortal);
+        setInitialPortalSnapshot({
+          enabled: updatedPortal.enabled,
+          port: String(updatedPortal.port),
+        });
+        setPortalPassword("");
+      } catch (error) {
+        if (error instanceof AppError) {
+          if (error.field === "port") {
+            setFieldErrors({ portalPort: error.message });
+          } else if (error.field === "password") {
+            setFieldErrors({ portalPassword: error.message });
+          } else if (error.field) {
+            setFieldErrors({ [error.field]: error.message });
+          } else {
+            setErrorMessage(error.message);
+          }
+        } else {
+          setErrorMessage("Não foi possível salvar as configurações do portal externo.");
+        }
+        return false;
+      }
+    }
+
+    return true;
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (saving) {
@@ -358,47 +529,61 @@ export function WorkshopSettingsModal({
     const trimmedPhone = phone.trim();
     const trimmedEmail = email.trim();
     const trimmedApiKey = simplesApiKey.trim();
-    const parsedMcpPort = parseMcpPortInput();
+    const parsedMcpPort = parsePortInput(mcpPort);
+    const parsedPortalPort = parsePortInput(portalPort);
+    const trimmedPortalPassword = portalPassword.trim();
 
     if ((mcpDirty || mcpEnabled) && parsedMcpPort === null) {
       nextErrors.mcpPort = "A porta do servidor MCP deve estar entre 1024 e 65535.";
     }
+    if ((portalDirty || portalEnabled) && parsedPortalPort === null) {
+      nextErrors.portalPort = "A porta do portal externo deve estar entre 1024 e 65535.";
+    }
+    if (parsedMcpPort !== null && parsedPortalPort !== null && parsedMcpPort === parsedPortalPort) {
+      if (portalDirty && portalEnabled) {
+        nextErrors.portalPort =
+          "A porta do portal externo não pode ser igual à porta do servidor MCP.";
+      } else if (mcpDirty && mcpEnabled && portalEnabled) {
+        nextErrors.mcpPort =
+          "A porta do servidor MCP não pode ser igual à porta do Portal Externo.";
+      }
+    }
+    if (
+      trimmedPortalPassword.length > 0 &&
+      (trimmedPortalPassword.length < 4 || trimmedPortalPassword.length > 128)
+    ) {
+      nextErrors.portalPassword = "A senha de acesso deve ter entre 4 e 128 caracteres.";
+    } else if (portalEnabled && !portalStatus.hasPassword && trimmedPortalPassword.length === 0) {
+      nextErrors.portalPassword =
+        "Defina uma senha/PIN de acesso antes de ativar o portal externo.";
+    }
 
-    if (!workshopDirty && (apiKeyDirty || mcpDirty) && !trimmedLegalName) {
+    if (!workshopDirty && (apiKeyDirty || mcpDirty || portalDirty) && !trimmedLegalName) {
       if (Object.keys(nextErrors).length > 0) {
         setFieldErrors(nextErrors);
         return;
       }
       setSaving(true);
       try {
-        if (apiKeyDirty) {
-          await setSimplesApiKey(trimmedApiKey || null);
-        }
-        if (mcpDirty && parsedMcpPort !== null) {
-          const updatedMcp = await updateMcpSettings({
-            enabled: mcpEnabled,
-            port: parsedMcpPort,
-            readOnly: mcpReadOnly,
-          });
-          setMcpStatus(updatedMcp);
+        const savedOk = await saveIntegrationAndPortalSettings({
+          trimmedApiKey,
+          parsedMcpPort,
+          parsedPortalPort,
+          trimmedPortalPassword,
+        });
+        if (!savedOk) {
+          return;
         }
         showToast({
-          message: mcpDirty
-            ? "Configurações de integração salvas com sucesso."
-            : "Chave da integração salva com sucesso.",
+          message:
+            portalDirty && !mcpDirty && !apiKeyDirty
+              ? "Configurações do portal externo salvas com sucesso."
+              : mcpDirty || portalDirty
+                ? "Configurações de integração salvas com sucesso."
+                : "Chave da integração salva com sucesso.",
           variant: "success",
         });
         onClose();
-      } catch (error) {
-        if (error instanceof AppError && error.field === "port") {
-          setFieldErrors({ mcpPort: error.message });
-        } else {
-          setErrorMessage(
-            error instanceof AppError
-              ? error.message
-              : "Não foi possível salvar as configurações de integração.",
-          );
-        }
       } finally {
         setSaving(false);
       }
@@ -437,36 +622,38 @@ export function WorkshopSettingsModal({
 
     setSaving(true);
     try {
-      const updated = await updateWorkshopSettings(input);
-      onSaved(updated);
-      if (apiKeyDirty) {
-        await setSimplesApiKey(trimmedApiKey || null);
+      try {
+        const updated = await updateWorkshopSettings(input);
+        setInitialBaseline(normalizeSnapshot(settingsToSnapshot(updated)));
+        onSaved(updated);
+      } catch (error) {
+        if (error instanceof AppError) {
+          if (error.field) {
+            setFieldErrors({ [error.field]: error.message });
+          } else {
+            setErrorMessage(error.message);
+          }
+        } else {
+          setErrorMessage("Não foi possível salvar as configurações da mecânica.");
+        }
+        return;
       }
-      if (mcpDirty && parsedMcpPort !== null) {
-        const updatedMcp = await updateMcpSettings({
-          enabled: mcpEnabled,
-          port: parsedMcpPort,
-          readOnly: mcpReadOnly,
-        });
-        setMcpStatus(updatedMcp);
+
+      const savedAux = await saveIntegrationAndPortalSettings({
+        trimmedApiKey,
+        parsedMcpPort,
+        parsedPortalPort,
+        trimmedPortalPassword,
+      });
+      if (!savedAux) {
+        return;
       }
+
       showToast({
         message: "Configurações da mecânica salvas com sucesso.",
         variant: "success",
       });
       onClose();
-    } catch (error) {
-      if (error instanceof AppError) {
-        if (error.field === "port") {
-          setFieldErrors({ mcpPort: error.message });
-        } else if (error.field) {
-          setFieldErrors({ [error.field]: error.message });
-        } else {
-          setErrorMessage(error.message);
-        }
-      } else {
-        setErrorMessage("Não foi possível salvar as configurações da mecânica.");
-      }
     } finally {
       setSaving(false);
     }
@@ -830,7 +1017,7 @@ export function WorkshopSettingsModal({
           </div>
 
           {(() => {
-            const previewPort = parseMcpPortInput() ?? mcpStatus.port;
+            const previewPort = parsePortInput(mcpPort) ?? mcpStatus.port;
             const previewUrl = `http://127.0.0.1:${previewPort}/mcp`;
             return (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
@@ -869,6 +1056,224 @@ export function WorkshopSettingsModal({
                   </Button>
                 </div>
               </div>
+            );
+          })()}
+        </div>
+
+        <div className="space-y-3 border-t border-slate-200 pt-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Portal Externo (Celular)</h3>
+              <p className="text-xs text-slate-600">
+                Portal web somente leitura (127.0.0.1) para consultar Ordens de Serviço no celular
+                via Cloudflare Tunnel.
+              </p>
+            </div>
+            <span
+              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                portalStatus.lastError
+                  ? "bg-red-100 text-red-800"
+                  : portalStatus.running
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-slate-100 text-slate-700"
+              }`}
+            >
+              {portalStatus.lastError ? "Erro" : portalStatus.running ? "Em execução" : "Parado"}
+            </span>
+          </div>
+
+          {portalStatus.lastError ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+              <span>{portalStatus.lastError}</span>
+            </div>
+          ) : null}
+
+          <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+            <label
+              htmlFor={portalEnabledInputId}
+              className="flex cursor-pointer items-start gap-2.5 text-sm text-slate-800"
+            >
+              <input
+                id={portalEnabledInputId}
+                type="checkbox"
+                checked={portalEnabled}
+                onChange={(e) => {
+                  setPortalEnabled(e.target.checked);
+                  setConfirmDiscard(false);
+                  clearFieldError("portalPort");
+                  clearFieldError("portalPassword");
+                }}
+                disabled={saving}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>
+                <span className="font-medium text-slate-900">
+                  Ativar servidor do portal externo
+                </span>
+                <span className="block text-xs text-slate-600">
+                  Inicia automaticamente um servidor HTTP somente leitura junto com o aplicativo.
+                </span>
+              </span>
+            </label>
+          </div>
+
+          {(() => {
+            const previewPortalPort = parsePortInput(portalPort) ?? portalStatus.port;
+            const previewPortalUrl = `http://127.0.0.1:${previewPortalPort}`;
+            const cloudflaredCommand = buildCloudflaredCommand(previewPortalPort);
+            const passwordDescribedBy = [
+              fieldErrors.portalPassword ? portalPasswordErrorId : null,
+              portalPasswordHintId,
+            ]
+              .filter(Boolean)
+              .join(" ");
+
+            return (
+              <>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start">
+                  <Input
+                    id={portalPortInputId}
+                    label="Porta do portal"
+                    type="number"
+                    min={1024}
+                    max={65535}
+                    value={portalPort}
+                    onChange={(e) => {
+                      setPortalPort(e.target.value);
+                      clearFieldError("portalPort");
+                    }}
+                    error={fieldErrors.portalPort}
+                    hint={`URL local: ${portalStatus.running && !portalDirty ? portalStatus.url : previewPortalUrl}`}
+                    disabled={saving}
+                  />
+
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor={portalPasswordInputId}
+                      className="text-sm font-medium text-slate-700"
+                    >
+                      Senha / PIN de acesso
+                    </label>
+                    <div className="relative">
+                      <input
+                        id={portalPasswordInputId}
+                        type={showPortalPassword ? "text" : "password"}
+                        value={portalPassword}
+                        onChange={(e) => {
+                          setPortalPassword(e.target.value);
+                          clearFieldError("portalPassword");
+                        }}
+                        placeholder={
+                          portalStatus.hasPassword
+                            ? "•••••••• (manter senha atual)"
+                            : "Mínimo 4 caracteres"
+                        }
+                        autoComplete="new-password"
+                        aria-invalid={Boolean(fieldErrors.portalPassword)}
+                        aria-describedby={passwordDescribedBy || undefined}
+                        disabled={saving}
+                        className={`w-full rounded-lg border bg-white py-2 pl-3 pr-10 text-sm text-slate-900 placeholder:text-slate-500 transition-colors focus:outline-none focus:ring-2 disabled:bg-slate-100 disabled:text-slate-500 ${
+                          fieldErrors.portalPassword
+                            ? "border-red-500 focus:border-red-500 focus:ring-red-200"
+                            : "border-slate-300 focus:border-blue-500 focus:ring-blue-200"
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        aria-label={
+                          showPortalPassword ? "Ocultar senha do portal" : "Mostrar senha do portal"
+                        }
+                        onClick={() => setShowPortalPassword((prev) => !prev)}
+                        disabled={saving}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                      >
+                        {showPortalPassword ? (
+                          <EyeOff className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    {fieldErrors.portalPassword ? (
+                      <p
+                        id={portalPasswordErrorId}
+                        className="text-xs font-medium text-red-600"
+                        role="alert"
+                      >
+                        {fieldErrors.portalPassword}
+                      </p>
+                    ) : null}
+                    <p id={portalPasswordHintId} className="text-xs text-slate-500">
+                      {portalStatus.hasPassword
+                        ? "Senha configurada. Deixe em branco para manter a senha atual."
+                        : "Obrigatória para ativar o portal (mínimo de 4 caracteres)."}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800">
+                      Comando Cloudflare Tunnel (Quick Tunnel)
+                    </span>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      icon={
+                        copiedCloudflared ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )
+                      }
+                      disabled={saving}
+                      onClick={() => void handleCopyCloudflared(cloudflaredCommand)}
+                    >
+                      {copiedCloudflared ? "Comando copiado!" : "Copiar comando cloudflared"}
+                    </Button>
+                  </div>
+
+                  <code className="block overflow-x-auto rounded border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-800">
+                    {cloudflaredCommand}
+                  </code>
+
+                  <div className="space-y-2 text-xs text-slate-600">
+                    <div>
+                      <p className="font-semibold text-slate-800">
+                        1. Quick Tunnel no Windows (sem domínio próprio)
+                      </p>
+                      <p>
+                        Instale com{" "}
+                        <code className="font-mono">winget install Cloudflare.cloudflared</code> e
+                        execute o comando acima no PowerShell ou Prompt de Comando para gerar uma
+                        URL temporária <code className="font-mono">trycloudflare.com</code>.
+                      </p>
+                    </div>
+                    <div>
+                      <p className="font-semibold text-slate-800">
+                        2. Named Tunnel como serviço do Windows (URL fixa)
+                      </p>
+                      <p>
+                        Em <strong>Cloudflare Zero Trust → Networks → Tunnels</strong>, crie um
+                        túnel apontando para <code className="font-mono">{previewPortalUrl}</code> e
+                        instale o serviço no Windows como Administrador com{" "}
+                        <code className="font-mono">cloudflared service install &lt;TOKEN&gt;</code>
+                        .
+                      </p>
+                    </div>
+                    <p className="rounded border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-blue-900">
+                      <strong>Dica de segurança:</strong> recomendamos ativar também o{" "}
+                      <strong>Cloudflare Access</strong> (autenticação por e-mail/OTP) no domínio do
+                      túnel para proteção adicional além da senha do portal.
+                    </p>
+                  </div>
+                </div>
+              </>
             );
           })()}
         </div>

@@ -185,6 +185,17 @@ impl McpServerState {
             });
         }
 
+        let portal_cfg = self.config.portal_config()?;
+        if portal_cfg.enabled && next_cfg.port == portal_cfg.port {
+            return Err(AppError::conflict_field(
+                "port",
+                format!(
+                    "A porta {} já está em uso pelo Portal Externo. Escolha outra porta.",
+                    next_cfg.port
+                ),
+            ));
+        }
+
         if let Some(existing) = &runtime.running
             && existing.port == next_cfg.port
         {

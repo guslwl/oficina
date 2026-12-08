@@ -84,6 +84,7 @@ jobs:
         run: |
           npm ci
           npx vite build
+          npx vite build --config vite.portal.config.ts
 
       - name: rustfmt
         run: cargo fmt --all -- --check

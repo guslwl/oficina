@@ -6,7 +6,9 @@ use crate::config::DatabaseConfigState;
 use crate::error::AppResult;
 use crate::mcp::server::McpServerState;
 use crate::models::mcp::{McpServerStatus, UpdateMcpSettingsInput};
+use crate::models::portal::{PortalServerStatus, UpdatePortalSettingsInput};
 use crate::models::settings::{UpdateWorkshopSettingsInput, WorkshopSettings};
+use crate::portal::server::PortalServerState;
 use crate::simples_api::{IntegrationBalanceResult, PlateLookupState};
 
 pub fn get_workshop_settings_db(conn: &Connection) -> AppResult<WorkshopSettings> {
@@ -113,6 +115,21 @@ pub async fn update_mcp_settings(
     input: UpdateMcpSettingsInput,
 ) -> AppResult<McpServerStatus> {
     mcp_state.apply_settings(input).await
+}
+
+#[tauri::command]
+pub async fn get_portal_server_status(
+    portal_state: State<'_, PortalServerState>,
+) -> AppResult<PortalServerStatus> {
+    Ok(portal_state.status().await)
+}
+
+#[tauri::command]
+pub async fn update_portal_settings(
+    portal_state: State<'_, PortalServerState>,
+    input: UpdatePortalSettingsInput,
+) -> AppResult<PortalServerStatus> {
+    portal_state.apply_settings(input).await
 }
 
 #[cfg(test)]
