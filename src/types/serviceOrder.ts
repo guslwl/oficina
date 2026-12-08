@@ -103,3 +103,27 @@ export interface UpdateServiceOrderInput {
   dueAt?: string | null;
   items?: ServiceOrderItemInput[];
 }
+
+export type ServiceHistoryVehicleMatch = "same_vehicle" | "same_model" | "same_brand" | "none";
+
+export interface ServiceHistoryPartSuggestion {
+  description: string;
+  quantity: number;
+  unitPriceCents: number;
+}
+
+export interface ServiceHistorySuggestion {
+  serviceItemId: number;
+  serviceOrderId: number;
+  openedAt: string;
+  vehicleId: number;
+  vehiclePlate: string;
+  vehicleBrand: string;
+  vehicleModel: string;
+  vehicleYear: number | null;
+  description: string;
+  laborPriceCents: number;
+  parts: ServiceHistoryPartSuggestion[];
+  vehicleMatch: ServiceHistoryVehicleMatch;
+  usageCount: number;
+}

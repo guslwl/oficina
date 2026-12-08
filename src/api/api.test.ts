@@ -7,6 +7,7 @@ import { getDashboardSummary } from "./dashboard";
 import {
   addServiceOrderItem,
   listServiceOrders,
+  searchServiceHistory,
   unarchiveServiceOrder,
   updateServiceOrderStatus,
 } from "./serviceOrders";
@@ -246,5 +247,45 @@ describe("API client and Tauri IPC wrappers", () => {
     expect(captured).toContainEqual({ cmd: "unarchive_client", args: { id: 1 } });
     expect(captured).toContainEqual({ cmd: "unarchive_vehicle", args: { id: 2 } });
     expect(captured).toContainEqual({ cmd: "unarchive_service_order", args: { id: 9 } });
+  });
+
+  it("serializes searchServiceHistory parameters", async () => {
+    const captured: Array<{ cmd: string; args: unknown }> = [];
+    mockIPC((cmd, args) => {
+      captured.push({ cmd, args });
+      if (cmd === "search_service_history") {
+        return [];
+      }
+      return null;
+    });
+
+    await searchServiceHistory({
+      query: "  troca de óleo  ",
+      vehicleId: 12,
+      excludeOrderId: 99,
+      limit: 5,
+    });
+    await searchServiceHistory({ query: "freio" });
+
+    expect(captured).toEqual([
+      {
+        cmd: "search_service_history",
+        args: {
+          query: "troca de óleo",
+          vehicleId: 12,
+          excludeOrderId: 99,
+          limit: 5,
+        },
+      },
+      {
+        cmd: "search_service_history",
+        args: {
+          query: "freio",
+          vehicleId: null,
+          excludeOrderId: null,
+          limit: null,
+        },
+      },
+    ]);
   });
 });

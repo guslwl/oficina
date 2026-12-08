@@ -162,6 +162,8 @@ function setupFullMockIPC() {
         return orders;
       case "get_service_order_detail":
         return orderDetail;
+      case "search_service_history":
+        return [];
       default:
         return null;
     }

@@ -1,4 +1,5 @@
 import type {
+  ServiceHistorySuggestion,
   ServiceOrderItem,
   ServiceOrderItemInput,
   ServiceOrderTotals,
@@ -286,4 +287,52 @@ export function computeDraftTotals(
   }
 
   return computeServiceOrderTotals(flatItems, parseCurrencyToCents(orderDiscountStr) ?? 0);
+}
+
+export type ServiceHistoryImportMode = "replace" | "append_parts";
+
+export function serviceGroupHasExistingData(service: DraftServiceGroup): boolean {
+  if (service.parts.length > 0) {
+    return true;
+  }
+  if ((parseCurrencyToCents(service.laborPrice) ?? 0) > 0) {
+    return true;
+  }
+  if ((parseCurrencyToCents(service.discount) ?? 0) > 0) {
+    return true;
+  }
+  return false;
+}
+
+export function applyServiceHistorySuggestion(
+  service: DraftServiceGroup,
+  suggestion: ServiceHistorySuggestion,
+  mode: ServiceHistoryImportMode = "replace",
+): DraftServiceGroup {
+  const importedParts: DraftPartRow[] = suggestion.parts.map((part) => ({
+    localKey: nextLocalKey("part"),
+    description: part.description,
+    quantity: String(part.quantity),
+    unitPrice: centsToInputValue(part.unitPriceCents),
+    discount: "0,00",
+  }));
+
+  if (mode === "append_parts") {
+    const existingLaborCents = parseCurrencyToCents(service.laborPrice) ?? 0;
+    return {
+      ...service,
+      description: suggestion.description,
+      laborPrice:
+        existingLaborCents > 0 ? service.laborPrice : centsToInputValue(suggestion.laborPriceCents),
+      parts: [...service.parts, ...importedParts],
+    };
+  }
+
+  return {
+    ...service,
+    description: suggestion.description,
+    laborPrice: centsToInputValue(suggestion.laborPriceCents),
+    discount: "0,00",
+    parts: importedParts,
+  };
 }

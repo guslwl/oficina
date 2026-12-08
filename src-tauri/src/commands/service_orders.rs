@@ -11,7 +11,8 @@ use crate::commands::like_pattern;
 use crate::commands::vehicles::row_to_vehicle;
 use crate::error::{AppError, AppResult};
 use crate::models::service_order::{
-    CreateServiceOrderInput, ServiceOrder, ServiceOrderDetail, ServiceOrderItem,
+    CreateServiceOrderInput, ServiceHistoryPartSuggestion, ServiceHistorySuggestion,
+    ServiceHistoryVehicleMatch, ServiceOrder, ServiceOrderDetail, ServiceOrderItem,
     ServiceOrderItemInput, ServiceOrderItemKind, ServiceOrderListItem, ServiceOrderStatus,
     UpdateServiceOrderInput, ValidatedServiceOrderItemInput, compute_service_order_totals,
 };
@@ -801,6 +802,359 @@ pub fn remove_service_order_item_db(
     Ok(detail)
 }
 
+#[must_use]
+fn fold_pt_br(raw: &str) -> String {
+    let mut folded = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        for lower in ch.to_lowercase() {
+            let mapped = match lower {
+                'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+                'é' | 'è' | 'ê' | 'ë' => 'e',
+                'í' | 'ì' | 'î' | 'ï' => 'i',
+                'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+                'ú' | 'ù' | 'û' | 'ü' => 'u',
+                'ç' => 'c',
+                'ñ' => 'n',
+                'ý' | 'ÿ' => 'y',
+                other => other,
+            };
+            folded.push(mapped);
+        }
+    }
+    folded.trim().to_string()
+}
+
+struct TargetVehicleInfo {
+    id: i64,
+    folded_brand: String,
+    folded_model: String,
+}
+
+struct HistoryCandidateRow {
+    service_item_id: i64,
+    service_order_id: i64,
+    opened_at: String,
+    vehicle_id: i64,
+    vehicle_plate: String,
+    vehicle_brand: String,
+    vehicle_model: String,
+    vehicle_year: Option<i64>,
+    description: String,
+    folded_description: String,
+    labor_price_cents: i64,
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct HistorySignature {
+    folded_description: String,
+    labor_price_cents: i64,
+    sorted_parts: Vec<(String, i64, i64)>,
+}
+
+struct RankedSuggestion {
+    suggestion: ServiceHistorySuggestion,
+    vehicle_match_rank: u8,
+    text_match_rank: u8,
+}
+
+fn fetch_target_vehicle(
+    conn: &Connection,
+    vehicle_id: Option<i64>,
+) -> AppResult<Option<TargetVehicleInfo>> {
+    let Some(vid) = vehicle_id else {
+        return Ok(None);
+    };
+    let row = conn
+        .query_row(
+            "SELECT id, brand, model FROM vehicles WHERE id = ?1",
+            [vid],
+            |r| {
+                let id: i64 = r.get(0)?;
+                let brand: String = r.get(1)?;
+                let model: String = r.get(2)?;
+                Ok(TargetVehicleInfo {
+                    id,
+                    folded_brand: fold_pt_br(&brand),
+                    folded_model: fold_pt_br(&model),
+                })
+            },
+        )
+        .optional()?;
+    Ok(row)
+}
+
+#[must_use]
+fn classify_vehicle_match(
+    target: Option<&TargetVehicleInfo>,
+    candidate_vehicle_id: i64,
+    candidate_brand: &str,
+    candidate_model: &str,
+) -> ServiceHistoryVehicleMatch {
+    let Some(target) = target else {
+        return ServiceHistoryVehicleMatch::None;
+    };
+    if candidate_vehicle_id == target.id {
+        return ServiceHistoryVehicleMatch::SameVehicle;
+    }
+    let folded_brand = fold_pt_br(candidate_brand);
+    if folded_brand != target.folded_brand {
+        return ServiceHistoryVehicleMatch::None;
+    }
+    if fold_pt_br(candidate_model) == target.folded_model {
+        return ServiceHistoryVehicleMatch::SameModel;
+    }
+    ServiceHistoryVehicleMatch::SameBrand
+}
+
+#[must_use]
+const fn vehicle_match_rank(vehicle_match: ServiceHistoryVehicleMatch) -> u8 {
+    match vehicle_match {
+        ServiceHistoryVehicleMatch::SameVehicle => 0,
+        ServiceHistoryVehicleMatch::SameModel => 1,
+        ServiceHistoryVehicleMatch::SameBrand => 2,
+        ServiceHistoryVehicleMatch::None => 3,
+    }
+}
+
+#[must_use]
+fn text_match_rank(folded_description: &str, folded_query: &str) -> u8 {
+    if folded_description == folded_query {
+        0
+    } else if folded_description.starts_with(folded_query) {
+        1
+    } else {
+        2
+    }
+}
+
+fn fetch_matched_service_candidates(
+    conn: &Connection,
+    query_tokens: &[&str],
+    exclude_order_id: Option<i64>,
+) -> AppResult<Vec<HistoryCandidateRow>> {
+    let mut sql = String::from(
+        "SELECT svc.id, svc.service_order_id, svc.description, svc.quantity, svc.unit_price_cents,
+                so.opened_at, v.id, v.plate, v.brand, v.model, v.year
+         FROM service_order_items svc
+         JOIN service_orders so ON so.id = svc.service_order_id
+         JOIN vehicles v ON v.id = so.vehicle_id
+         JOIN clients c ON c.id = v.client_id
+         WHERE svc.kind = 'service'
+           AND so.archived_at IS NULL
+           AND v.archived_at IS NULL
+           AND c.archived_at IS NULL
+           AND so.status != 'canceled'",
+    );
+    let mut bound: Vec<rusqlite::types::Value> = Vec::new();
+    if let Some(excluded_id) = exclude_order_id {
+        bound.push(excluded_id.into());
+        let _ = write!(sql, " AND so.id != ?{}", bound.len());
+    }
+    sql.push_str(" ORDER BY so.opened_at DESC, so.id DESC, svc.id DESC");
+
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(bound.iter()), |row| {
+        let description: String = row.get(2)?;
+        let quantity: i64 = row.get(3)?;
+        let unit_price_cents: i64 = row.get(4)?;
+        Ok(HistoryCandidateRow {
+            service_item_id: row.get(0)?,
+            service_order_id: row.get(1)?,
+            folded_description: fold_pt_br(&description),
+            description,
+            labor_price_cents: quantity.saturating_mul(unit_price_cents),
+            opened_at: row.get(5)?,
+            vehicle_id: row.get(6)?,
+            vehicle_plate: row.get(7)?,
+            vehicle_brand: row.get(8)?,
+            vehicle_model: row.get(9)?,
+            vehicle_year: row.get(10)?,
+        })
+    })?;
+
+    let mut matched = Vec::new();
+    for row_res in rows {
+        let candidate = row_res?;
+        if query_tokens
+            .iter()
+            .all(|token| candidate.folded_description.contains(token))
+        {
+            matched.push(candidate);
+        }
+    }
+    Ok(matched)
+}
+
+fn load_parts_by_parent_item(
+    conn: &Connection,
+    service_item_ids: &[i64],
+) -> AppResult<HashMap<i64, Vec<ServiceHistoryPartSuggestion>>> {
+    let mut parts_by_parent: HashMap<i64, Vec<ServiceHistoryPartSuggestion>> = HashMap::new();
+    for chunk in service_item_ids.chunks(500) {
+        let placeholders = (1..=chunk.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT parent_item_id, description, quantity, unit_price_cents
+             FROM service_order_items
+             WHERE kind = 'part' AND parent_item_id IN ({placeholders})
+             ORDER BY id ASC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                ServiceHistoryPartSuggestion {
+                    description: row.get(1)?,
+                    quantity: row.get(2)?,
+                    unit_price_cents: row.get(3)?,
+                },
+            ))
+        })?;
+        for row_res in rows {
+            let (parent_id, part) = row_res?;
+            parts_by_parent.entry(parent_id).or_default().push(part);
+        }
+    }
+    Ok(parts_by_parent)
+}
+
+fn build_history_signature(
+    folded_description: &str,
+    labor_price_cents: i64,
+    parts: &[ServiceHistoryPartSuggestion],
+) -> HistorySignature {
+    let mut sorted_parts: Vec<(String, i64, i64)> = parts
+        .iter()
+        .map(|part| {
+            (
+                fold_pt_br(&part.description),
+                part.quantity,
+                part.unit_price_cents,
+            )
+        })
+        .collect();
+    sorted_parts.sort();
+    HistorySignature {
+        folded_description: folded_description.to_string(),
+        labor_price_cents,
+        sorted_parts,
+    }
+}
+
+fn is_better_representative(candidate: &RankedSuggestion, current: &RankedSuggestion) -> bool {
+    (
+        candidate.vehicle_match_rank,
+        &current.suggestion.opened_at,
+        current.suggestion.service_order_id,
+        current.suggestion.service_item_id,
+    ) < (
+        current.vehicle_match_rank,
+        &candidate.suggestion.opened_at,
+        candidate.suggestion.service_order_id,
+        candidate.suggestion.service_item_id,
+    )
+}
+
+pub fn search_service_history_db(
+    conn: &Connection,
+    query: &str,
+    vehicle_id: Option<i64>,
+    exclude_order_id: Option<i64>,
+    limit: Option<i64>,
+) -> AppResult<Vec<ServiceHistorySuggestion>> {
+    let trimmed = query.trim();
+    if trimmed.chars().count() < 2 {
+        return Ok(Vec::new());
+    }
+    let folded_query = fold_pt_br(trimmed);
+    let query_tokens: Vec<&str> = folded_query.split_whitespace().collect();
+    if query_tokens.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let max_results = usize::try_from(limit.unwrap_or(8).clamp(1, 50)).unwrap_or(8);
+    let target_vehicle = fetch_target_vehicle(conn, vehicle_id)?;
+    let candidates = fetch_matched_service_candidates(conn, &query_tokens, exclude_order_id)?;
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let candidate_ids: Vec<i64> = candidates.iter().map(|c| c.service_item_id).collect();
+    let mut parts_by_parent = load_parts_by_parent_item(conn, &candidate_ids)?;
+
+    let mut grouped: HashMap<HistorySignature, RankedSuggestion> = HashMap::new();
+    for candidate in candidates {
+        let parts = parts_by_parent
+            .remove(&candidate.service_item_id)
+            .unwrap_or_default();
+        let signature = build_history_signature(
+            &candidate.folded_description,
+            candidate.labor_price_cents,
+            &parts,
+        );
+        let vehicle_match = classify_vehicle_match(
+            target_vehicle.as_ref(),
+            candidate.vehicle_id,
+            &candidate.vehicle_brand,
+            &candidate.vehicle_model,
+        );
+        let v_rank = vehicle_match_rank(vehicle_match);
+        let t_rank = text_match_rank(&candidate.folded_description, &folded_query);
+        let next_ranked = RankedSuggestion {
+            suggestion: ServiceHistorySuggestion {
+                service_item_id: candidate.service_item_id,
+                service_order_id: candidate.service_order_id,
+                opened_at: candidate.opened_at,
+                vehicle_id: candidate.vehicle_id,
+                vehicle_plate: candidate.vehicle_plate,
+                vehicle_brand: candidate.vehicle_brand,
+                vehicle_model: candidate.vehicle_model,
+                vehicle_year: candidate.vehicle_year,
+                description: candidate.description,
+                labor_price_cents: candidate.labor_price_cents,
+                parts,
+                vehicle_match,
+                usage_count: 1,
+            },
+            vehicle_match_rank: v_rank,
+            text_match_rank: t_rank,
+        };
+
+        if let Some(existing) = grouped.get_mut(&signature) {
+            let next_count = existing.suggestion.usage_count.saturating_add(1);
+            if is_better_representative(&next_ranked, existing) {
+                *existing = next_ranked;
+            }
+            existing.suggestion.usage_count = next_count;
+        } else {
+            grouped.insert(signature, next_ranked);
+        }
+    }
+
+    let mut ranked: Vec<RankedSuggestion> = grouped.into_values().collect();
+    ranked.sort_by(|a, b| {
+        a.vehicle_match_rank
+            .cmp(&b.vehicle_match_rank)
+            .then_with(|| a.text_match_rank.cmp(&b.text_match_rank))
+            .then_with(|| b.suggestion.opened_at.cmp(&a.suggestion.opened_at))
+            .then_with(|| {
+                b.suggestion
+                    .service_order_id
+                    .cmp(&a.suggestion.service_order_id)
+            })
+            .then_with(|| {
+                b.suggestion
+                    .service_item_id
+                    .cmp(&a.suggestion.service_item_id)
+            })
+    });
+    ranked.truncate(max_results);
+
+    Ok(ranked.into_iter().map(|entry| entry.suggestion).collect())
+}
+
 #[tauri::command]
 pub fn list_service_orders(
     state: State<'_, DbState>,
@@ -889,6 +1243,18 @@ pub fn remove_service_order_item(
 ) -> AppResult<ServiceOrderDetail> {
     let mut conn = state.conn()?;
     remove_service_order_item_db(&mut conn, item_id)
+}
+
+#[tauri::command]
+pub fn search_service_history(
+    state: State<'_, DbState>,
+    query: String,
+    vehicle_id: Option<i64>,
+    exclude_order_id: Option<i64>,
+    limit: Option<i64>,
+) -> AppResult<Vec<ServiceHistorySuggestion>> {
+    let conn = state.conn()?;
+    search_service_history_db(&conn, &query, vehicle_id, exclude_order_id, limit)
 }
 
 #[cfg(test)]
@@ -1495,6 +1861,293 @@ mod tests {
         let hyphens_only =
             list_service_orders_filtered_db(&conn, None, Some("---".to_string()), false)?;
         assert_eq!(hyphens_only.len(), 0);
+
+        Ok(())
+    }
+
+    #[test]
+    fn search_service_history_matches_diacritics_and_loads_linked_parts() -> AppResult<()> {
+        let mut conn = open_in_memory_db()?;
+        let vehicle_id = setup_vehicle(&conn)?;
+
+        let created = create_service_order_db(
+            &mut conn,
+            CreateServiceOrderInput {
+                vehicle_id,
+                description: "Revisão periódica".to_string(),
+                diagnosis: None,
+                discount_cents: None,
+                footer_notes: None,
+                due_at: None,
+                items: vec![
+                    ServiceOrderItemInput {
+                        kind: ServiceOrderItemKind::Service,
+                        description: "Troca de óleo e filtros".to_string(),
+                        quantity: 1,
+                        unit_price_cents: 12_000,
+                        discount_cents: Some(1_000),
+                        parent_item_id: None,
+                        parent_item_index: None,
+                    },
+                    ServiceOrderItemInput {
+                        kind: ServiceOrderItemKind::Part,
+                        description: "Óleo 5W30 sintético".to_string(),
+                        quantity: 4,
+                        unit_price_cents: 5_500,
+                        discount_cents: Some(200),
+                        parent_item_id: None,
+                        parent_item_index: Some(0),
+                    },
+                    ServiceOrderItemInput {
+                        kind: ServiceOrderItemKind::Part,
+                        description: "Filtro de óleo".to_string(),
+                        quantity: 1,
+                        unit_price_cents: 4_500,
+                        discount_cents: None,
+                        parent_item_id: None,
+                        parent_item_index: Some(0),
+                    },
+                    ServiceOrderItemInput {
+                        kind: ServiceOrderItemKind::Part,
+                        description: "Óleo avulso para troca futura".to_string(),
+                        quantity: 1,
+                        unit_price_cents: 6_000,
+                        discount_cents: None,
+                        parent_item_id: None,
+                        parent_item_index: None,
+                    },
+                ],
+            },
+        )?;
+
+        assert_eq!(search_service_history_db(&conn, " ", None, None, None)?, []);
+        assert_eq!(search_service_history_db(&conn, "o", None, None, None)?, []);
+
+        let results = search_service_history_db(&conn, "oleo filtro", None, None, None)?;
+        assert_eq!(results.len(), 1);
+        let suggestion = &results[0];
+        assert_eq!(suggestion.service_order_id, created.order.id);
+        assert_eq!(suggestion.description, "Troca de óleo e filtros");
+        assert_eq!(suggestion.labor_price_cents, 12_000);
+        assert_eq!(suggestion.parts.len(), 2);
+        assert_eq!(suggestion.parts[0].description, "Óleo 5W30 sintético");
+        assert_eq!(suggestion.parts[0].quantity, 4);
+        assert_eq!(suggestion.parts[0].unit_price_cents, 5_500);
+        assert_eq!(suggestion.parts[1].description, "Filtro de óleo");
+        assert_eq!(suggestion.parts[1].quantity, 1);
+        assert_eq!(suggestion.parts[1].unit_price_cents, 4_500);
+        assert_eq!(suggestion.usage_count, 1);
+
+        Ok(())
+    }
+
+    #[test]
+    fn search_service_history_excludes_canceled_archived_and_current_order() -> AppResult<()> {
+        let mut conn = open_in_memory_db()?;
+        let vehicle_id = setup_vehicle(&conn)?;
+
+        let active_os = create_service_order_db(
+            &mut conn,
+            CreateServiceOrderInput {
+                vehicle_id,
+                description: "Freios ativa".to_string(),
+                diagnosis: None,
+                discount_cents: None,
+                footer_notes: None,
+                due_at: None,
+                items: vec![ServiceOrderItemInput {
+                    kind: ServiceOrderItemKind::Service,
+                    description: "Troca de pastilha dianteira".to_string(),
+                    quantity: 1,
+                    unit_price_cents: 15_000,
+                    discount_cents: None,
+                    parent_item_id: None,
+                    parent_item_index: None,
+                }],
+            },
+        )?;
+
+        let canceled_os = create_service_order_db(
+            &mut conn,
+            CreateServiceOrderInput {
+                vehicle_id,
+                description: "Freios cancelada".to_string(),
+                diagnosis: None,
+                discount_cents: None,
+                footer_notes: None,
+                due_at: None,
+                items: vec![ServiceOrderItemInput {
+                    kind: ServiceOrderItemKind::Service,
+                    description: "Troca de pastilha cancelada".to_string(),
+                    quantity: 1,
+                    unit_price_cents: 18_000,
+                    discount_cents: None,
+                    parent_item_id: None,
+                    parent_item_index: None,
+                }],
+            },
+        )?;
+        update_service_order_status_db(&conn, canceled_os.order.id, ServiceOrderStatus::Canceled)?;
+
+        let archived_os = create_service_order_db(
+            &mut conn,
+            CreateServiceOrderInput {
+                vehicle_id,
+                description: "Freios arquivada".to_string(),
+                diagnosis: None,
+                discount_cents: None,
+                footer_notes: None,
+                due_at: None,
+                items: vec![ServiceOrderItemInput {
+                    kind: ServiceOrderItemKind::Service,
+                    description: "Troca de pastilha arquivada".to_string(),
+                    quantity: 1,
+                    unit_price_cents: 19_000,
+                    discount_cents: None,
+                    parent_item_id: None,
+                    parent_item_index: None,
+                }],
+            },
+        )?;
+        archive_service_order_db(&conn, archived_os.order.id)?;
+
+        let results = search_service_history_db(&conn, "pastilha", None, None, None)?;
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].service_order_id, active_os.order.id);
+
+        let excluded =
+            search_service_history_db(&conn, "pastilha", None, Some(active_os.order.id), None)?;
+        assert_eq!(excluded, []);
+
+        Ok(())
+    }
+
+    fn create_test_vehicle_for_history(
+        conn: &Connection,
+        client_id: i64,
+        plate: &str,
+        brand: &str,
+        model: &str,
+    ) -> AppResult<i64> {
+        let vehicle = create_vehicle_db(
+            conn,
+            VehicleInput {
+                client_id,
+                plate: plate.to_string(),
+                brand: brand.to_string(),
+                model: model.to_string(),
+                year: Some(2020),
+                color: None,
+                mileage: None,
+                notes: None,
+            },
+        )?;
+        Ok(vehicle.id)
+    }
+
+    fn create_test_alignment_order(
+        conn: &mut Connection,
+        vehicle_id: i64,
+        labor_cents: i64,
+        with_part: bool,
+    ) -> AppResult<i64> {
+        let mut items = vec![ServiceOrderItemInput {
+            kind: ServiceOrderItemKind::Service,
+            description: "Alinhamento e balanceamento".to_string(),
+            quantity: 1,
+            unit_price_cents: labor_cents,
+            discount_cents: None,
+            parent_item_id: None,
+            parent_item_index: None,
+        }];
+        if with_part {
+            items.push(ServiceOrderItemInput {
+                kind: ServiceOrderItemKind::Part,
+                description: "Chumbo de balanceamento".to_string(),
+                quantity: 2,
+                unit_price_cents: 1_500,
+                discount_cents: None,
+                parent_item_id: None,
+                parent_item_index: Some(0),
+            });
+        }
+        let created = create_service_order_db(
+            conn,
+            CreateServiceOrderInput {
+                vehicle_id,
+                description: format!("OS {vehicle_id}"),
+                diagnosis: None,
+                discount_cents: None,
+                footer_notes: None,
+                due_at: None,
+                items,
+            },
+        )?;
+        Ok(created.order.id)
+    }
+
+    #[test]
+    fn search_service_history_ranks_vehicle_affinity_and_deduplicates_identical_packages()
+    -> AppResult<()> {
+        let mut conn = open_in_memory_db()?;
+        let client = create_client_db(
+            &conn,
+            ClientInput {
+                name: "Ana".to_string(),
+                phone: None,
+                document: None,
+                email: None,
+                notes: None,
+            },
+        )?;
+        let target_vehicle_id =
+            create_test_vehicle_for_history(&conn, client.id, "AAA1A11", "Honda", "Civic")?;
+        let same_model_id =
+            create_test_vehicle_for_history(&conn, client.id, "BBB2B22", "honda", "civic")?;
+        let same_brand_id =
+            create_test_vehicle_for_history(&conn, client.id, "CCC3C33", "Honda", "Fit")?;
+        let other_vehicle_id =
+            create_test_vehicle_for_history(&conn, client.id, "DDD4D44", "Fiat", "Uno")?;
+
+        create_test_alignment_order(&mut conn, other_vehicle_id, 10_000, false)?;
+        create_test_alignment_order(&mut conn, same_brand_id, 13_000, false)?;
+        create_test_alignment_order(&mut conn, same_model_id, 15_000, false)?;
+        create_test_alignment_order(&mut conn, other_vehicle_id, 18_000, true)?;
+        let same_vehicle_os_id =
+            create_test_alignment_order(&mut conn, target_vehicle_id, 18_000, true)?;
+
+        let ranked = search_service_history_db(
+            &conn,
+            "alinhamento",
+            Some(target_vehicle_id),
+            None,
+            Some(10),
+        )?;
+        assert_eq!(ranked.len(), 4);
+        assert_eq!(
+            ranked[0].vehicle_match,
+            ServiceHistoryVehicleMatch::SameVehicle
+        );
+        assert_eq!(ranked[0].service_order_id, same_vehicle_os_id);
+        assert_eq!(ranked[0].usage_count, 2);
+        assert_eq!(
+            ranked[1].vehicle_match,
+            ServiceHistoryVehicleMatch::SameModel
+        );
+        assert_eq!(
+            ranked[2].vehicle_match,
+            ServiceHistoryVehicleMatch::SameBrand
+        );
+        assert_eq!(ranked[3].vehicle_match, ServiceHistoryVehicleMatch::None);
+
+        let limited = search_service_history_db(
+            &conn,
+            "alinhamento",
+            Some(target_vehicle_id),
+            None,
+            Some(2),
+        )?;
+        assert_eq!(limited.len(), 2);
 
         Ok(())
     }

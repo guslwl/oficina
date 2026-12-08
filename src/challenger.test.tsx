@@ -273,6 +273,8 @@ describe("Challenger Probes: Print/PDF, Modal, and Form Error Contracts", () => 
           return [{ ...detail.vehicle, clientName: detail.client.name }];
         case "get_service_order_detail":
           return detail;
+        case "search_service_history":
+          return [];
         default:
           return null;
       }

@@ -546,6 +546,61 @@ function createStatefulMockIPC() {
         order.archivedAt = null;
         return order;
       }
+      case "search_service_history": {
+        const query = ((args.query as string | undefined) ?? "").trim().toLowerCase();
+        const vehicleId = (args.vehicleId as number | null | undefined) ?? null;
+        const excludeOrderId = (args.excludeOrderId as number | null | undefined) ?? null;
+        if (query.length < 2) {
+          return [];
+        }
+        return state.items
+          .filter((item) => {
+            if (item.kind !== "service") return false;
+            const order = state.orders.find(
+              (o) =>
+                o.id === item.serviceOrderId &&
+                o.archivedAt === null &&
+                o.status !== "canceled" &&
+                (excludeOrderId === null || o.id !== excludeOrderId),
+            );
+            if (!order) return false;
+            return item.description.toLowerCase().includes(query);
+          })
+          .flatMap((item) => {
+            const order = state.orders.find((o) => o.id === item.serviceOrderId);
+            const vehicle = order
+              ? state.vehicles.find((v) => v.id === order.vehicleId)
+              : undefined;
+            if (!order || !vehicle) {
+              return [];
+            }
+            const linkedParts = state.items
+              .filter((p) => p.kind === "part" && p.parentItemId === item.id)
+              .map((p) => ({
+                description: p.description,
+                quantity: p.quantity,
+                unitPriceCents: p.unitPriceCents,
+              }));
+            return [
+              {
+                serviceItemId: item.id,
+                serviceOrderId: order.id,
+                openedAt: order.openedAt,
+                vehicleId: vehicle.id,
+                vehiclePlate: vehicle.plate,
+                vehicleBrand: vehicle.brand,
+                vehicleModel: vehicle.model,
+                vehicleYear: vehicle.year,
+                description: item.description,
+                laborPriceCents: item.quantity * item.unitPriceCents,
+                parts: linkedParts,
+                vehicleMatch:
+                  vehicleId !== null && vehicle.id === vehicleId ? "same_vehicle" : "none",
+                usageCount: 1,
+              },
+            ];
+          });
+      }
       default:
         return null;
     }
@@ -1283,5 +1338,73 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
       screen.queryByRole("dialog", { name: /Visualização de Impressão — OS #10/i }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: /Ordem de Serviço #10/i })).toBeInTheDocument();
+  }, 15000);
+
+  it("imports service labor and linked parts from a previous OS when typing a service name", async () => {
+    const user = userEvent.setup();
+    const state = createStatefulMockIPC();
+    const historySvcId = state.nextItemId++;
+    const historyPartId = state.nextItemId++;
+    state.items.push(
+      {
+        id: historySvcId,
+        serviceOrderId: 10,
+        parentItemId: null,
+        kind: "service",
+        description: "Troca de óleo do motor",
+        quantity: 1,
+        unitPriceCents: 11000,
+        discountCents: 1000,
+      },
+      {
+        id: historyPartId,
+        serviceOrderId: 10,
+        parentItemId: historySvcId,
+        kind: "part",
+        description: "Óleo 5W30",
+        quantity: 4,
+        unitPriceCents: 5000,
+        discountCents: 500,
+      },
+    );
+
+    render(<App />);
+
+    const nav = screen.getByRole("navigation", { name: /Navegação principal/i });
+    await user.click(within(nav).getByRole("button", { name: "Ordens de Serviço" }));
+    await user.click(await screen.findByRole("button", { name: "Nova Ordem de Serviço" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Nova Ordem de Serviço" });
+    const vehicleInput = within(dialog).getByLabelText("Veículo *");
+    await user.click(vehicleInput);
+    await user.click(within(dialog).getByRole("option", { name: /ABC1D23/i }));
+
+    await user.type(
+      within(dialog).getByLabelText("Descrição / Solicitação *"),
+      "Manutenção rápida",
+    );
+
+    const serviceInput = within(dialog).getByLabelText("Serviço");
+    await user.type(serviceInput, "Troca de óleo");
+
+    const suggestion = await within(dialog).findByRole("option", {
+      name: /Troca de óleo do motor/i,
+    });
+    expect(suggestion).toHaveTextContent("Mesmo veículo");
+    expect(suggestion).toHaveTextContent("OS #10");
+    await user.click(suggestion);
+
+    expect(serviceInput).toHaveValue("Troca de óleo do motor");
+    expect(within(dialog).getByLabelText("Mão de obra (R$)")).toHaveValue("110,00");
+    expect(within(dialog).getByLabelText("Peça")).toHaveValue("Óleo 5W30");
+    expect(within(dialog).getByLabelText("Qtd")).toHaveValue(4);
+    expect(within(dialog).getByLabelText("Unit. (R$)")).toHaveValue("50,00");
+    // Discounts reset to 0,00 on import
+    for (const disc of within(dialog).getAllByLabelText("Desc. (R$)")) {
+      expect(disc).toHaveValue("0,00");
+    }
+
+    await user.click(within(dialog).getByRole("button", { name: "Criar Ordem de Serviço" }));
+    expect(await screen.findByText(/OS #11 criada com sucesso/i)).toBeInTheDocument();
   }, 15000);
 });

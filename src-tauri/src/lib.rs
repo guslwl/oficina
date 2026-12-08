@@ -84,6 +84,7 @@ pub fn run() {
             commands::service_orders::add_service_order_item,
             commands::service_orders::update_service_order_item,
             commands::service_orders::remove_service_order_item,
+            commands::service_orders::search_service_history,
             commands::dashboard::get_dashboard_summary,
         ])
         .run(tauri::generate_context!())
