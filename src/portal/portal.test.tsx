@@ -2,7 +2,11 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PortalApp } from "./PortalApp";
-import { buildPdfFilename, generateServiceOrderPdf } from "./pdfGenerator";
+import {
+  buildPdfFilename,
+  DEFAULT_MOBILE_PDF_LAYOUT,
+  generateServiceOrderPdf,
+} from "./pdfGenerator";
 import { formatServiceOrderWhatsAppSummary } from "./shareSummary";
 import type {
   PortalServiceOrderListResponse,
@@ -606,10 +610,12 @@ describe("Portal Mobile Black-Box Acceptance & Regression Tests", () => {
       expect(summary).toContain("*Observações:*\nGarantia de 90 dias para mão de obra.");
     });
 
-    it("generates a real non-empty %PDF- vector file named OS-<id>-<placa>.pdf via jspdf", async () => {
+    it("generates a real non-empty %PDF- vector file named OS-<id>-<placa>.pdf using the cards (Layout 2) layout by default", async () => {
       const detail = makeOrderDetail(42);
       const generated = generateServiceOrderPdf(detail, MOCK_WORKSHOP);
 
+      expect(DEFAULT_MOBILE_PDF_LAYOUT).toBe("cards");
+      expect(generated.layout).toBe("cards");
       expect(buildPdfFilename(detail)).toBe("OS-42-ABC1D23.pdf");
       expect(generated.filename).toBe("OS-42-ABC1D23.pdf");
       expect(generated.file).toBeInstanceOf(File);
@@ -618,8 +624,15 @@ describe("Portal Mobile Black-Box Acceptance & Regression Tests", () => {
       expect(generated.file.size).toBeGreaterThan(500);
 
       const buffer = await generated.file.arrayBuffer();
-      const header = new TextDecoder("ascii").decode(new Uint8Array(buffer.slice(0, 5)));
+      const pdfBytes = new Uint8Array(buffer);
+      const header = new TextDecoder("ascii").decode(pdfBytes.slice(0, 5));
       expect(header).toBe("%PDF-");
+
+      // Verify distinctive Layout 2 (Cartões / WhatsApp) markers are rendered in the PDF stream
+      const rawText = new TextDecoder("latin1").decode(pdfBytes);
+      expect(rawText).toContain("Total do servi");
+      expect(rawText).toContain("TOTAL GERAL");
+      expect(rawText).toContain("Documento digital");
     });
 
     it("handles Compartilhar Resumo: navigator.share happy path, AbortError benign cancel, non-AbortError fallback, WhatsApp link, and copy", async () => {
