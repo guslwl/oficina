@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,7 @@ use crate::DbState;
 use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::models::database::{DatabaseStatus, RecentDatabaseEntry};
+use crate::models::mcp::{DEFAULT_MCP_PORT, MIN_MCP_PORT, McpConfig};
 
 pub const CONFIG_FILE_NAME: &str = "app-config.json";
 pub const DEFAULT_DB_FILE_NAME: &str = "oficina.db";
@@ -29,6 +30,8 @@ pub struct AppConfig {
     pub recent_databases: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub simples_api_key: Option<String>,
+    #[serde(default)]
+    pub mcp: McpConfig,
 }
 
 impl Default for AppConfig {
@@ -38,6 +41,7 @@ impl Default for AppConfig {
             active_database_path: None,
             recent_databases: Vec::new(),
             simples_api_key: None,
+            mcp: McpConfig::default(),
         }
     }
 }
@@ -183,6 +187,9 @@ pub fn load_app_config(config_path: &Path) -> (AppConfig, Option<String>) {
             Some(trimmed.to_string())
         }
     });
+    if parsed.mcp.port < MIN_MCP_PORT {
+        parsed.mcp.port = DEFAULT_MCP_PORT;
+    }
 
     (parsed, None)
 }
@@ -264,7 +271,8 @@ impl DatabaseRuntime {
     }
 }
 
-pub struct DatabaseConfigState(Mutex<DatabaseRuntime>);
+#[derive(Debug, Clone)]
+pub struct DatabaseConfigState(Arc<Mutex<DatabaseRuntime>>);
 
 impl DatabaseConfigState {
     pub fn init_from_data_dir(data_dir: &Path) -> AppResult<(Self, Connection)> {
@@ -323,7 +331,7 @@ impl DatabaseConfigState {
             startup_warning,
         };
 
-        Ok((Self(Mutex::new(runtime)), conn))
+        Ok((Self(Arc::new(Mutex::new(runtime))), conn))
     }
 
     fn lock_runtime(&self) -> AppResult<std::sync::MutexGuard<'_, DatabaseRuntime>> {
@@ -480,6 +488,20 @@ impl DatabaseConfigState {
         runtime.config = next_config;
         Ok(normalized)
     }
+
+    pub fn mcp_config(&self) -> AppResult<McpConfig> {
+        let runtime = self.lock_runtime()?;
+        Ok(runtime.config.mcp.clone())
+    }
+
+    pub fn set_mcp_config(&self, next: McpConfig) -> AppResult<McpConfig> {
+        let mut runtime = self.lock_runtime()?;
+        let mut next_config = runtime.config.clone();
+        next_config.mcp = next.clone();
+        save_app_config(&runtime.config_path, &next_config)?;
+        runtime.config = next_config;
+        Ok(next)
+    }
 }
 
 fn build_next_config(
@@ -496,6 +518,7 @@ fn build_next_config(
                 Some(&runtime.default_db_path),
             ),
             simples_api_key: runtime.config.simples_api_key.clone(),
+            mcp: runtime.config.mcp.clone(),
         }
     } else {
         AppConfig {
@@ -507,6 +530,7 @@ fn build_next_config(
                 &runtime.default_db_path,
             ),
             simples_api_key: runtime.config.simples_api_key.clone(),
+            mcp: runtime.config.mcp.clone(),
         }
     }
 }
@@ -558,6 +582,7 @@ mod tests {
             active_database_path: Some(with_duplicates[0].clone()),
             recent_databases: normalize_recent_list(with_duplicates, None),
             simples_api_key: None,
+            mcp: McpConfig::default(),
         };
         save_app_config(&config_path, &config)?;
 
@@ -756,6 +781,56 @@ mod tests {
         let cleared = reloaded_config.set_simples_api_key(Some("   ".to_string()))?;
         assert_eq!(cleared, None);
         assert_eq!(reloaded_config.simples_api_key()?, None);
+
+        Ok(())
+    }
+
+    #[test]
+    fn mcp_config_persists_sanitizes_port_and_survives_database_switch() -> TestResult {
+        let data_dir = tempfile::tempdir()?;
+        let external_dir = tempfile::tempdir()?;
+
+        let (config_state, conn) = DatabaseConfigState::init_from_data_dir(data_dir.path())?;
+        let db_state = DbState::new(conn);
+
+        let initial = config_state.mcp_config()?;
+        assert_eq!(initial, McpConfig::default());
+        assert!(!initial.enabled);
+        assert_eq!(initial.port, DEFAULT_MCP_PORT);
+        assert!(initial.read_only);
+
+        let updated = McpConfig {
+            enabled: true,
+            port: 49001,
+            read_only: false,
+        };
+        config_state.set_mcp_config(updated.clone())?;
+        assert_eq!(config_state.mcp_config()?, updated);
+
+        // Switching DB preserves MCP config
+        let filial_path = external_dir.path().join("filial-mcp.db");
+        config_state.create_and_switch(&db_state, &filial_path.to_string_lossy())?;
+        assert_eq!(config_state.mcp_config()?, updated);
+
+        config_state.reset_to_default(&db_state)?;
+        assert_eq!(config_state.mcp_config()?, updated);
+
+        drop(db_state);
+        drop(config_state);
+
+        // Reloading from disk preserves MCP config
+        let (reloaded_config, _conn) = DatabaseConfigState::init_from_data_dir(data_dir.path())?;
+        assert_eq!(reloaded_config.mcp_config()?, updated);
+
+        // Ports below MIN_MCP_PORT are sanitized on load
+        let config_path = data_dir.path().join(CONFIG_FILE_NAME);
+        std::fs::write(
+            &config_path,
+            r#"{"version":1,"mcp":{"enabled":true,"port":80,"readOnly":false}}"#,
+        )?;
+        let (sanitized_cfg, warn) = load_app_config(&config_path);
+        assert!(warn.is_none());
+        assert_eq!(sanitized_cfg.mcp.port, DEFAULT_MCP_PORT);
 
         Ok(())
     }

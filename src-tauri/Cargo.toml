@@ -26,7 +26,9 @@ serde_json = "1"
 rusqlite = { version = "0.35", features = ["bundled"] }
 thiserror = "2"
 reqwest = { version = "0.13", features = ["json"] }
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["time", "rt-multi-thread", "net", "sync"] }
+axum = "0.8"
+schemars = "1"
 
 [dev-dependencies]
 tempfile = "3"
