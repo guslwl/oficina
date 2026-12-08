@@ -1477,6 +1477,12 @@ export function ServiceOrdersPage({
               active={createOpen}
               disabled={creating}
               shortcutsEnabled={!createVehicleInlineOpen && !createDiscardConfirmOpen && !creating}
+              vehicleId={
+                Number.isFinite(Number.parseInt(createForm.vehicleId, 10)) &&
+                Number.parseInt(createForm.vehicleId, 10) > 0
+                  ? Number.parseInt(createForm.vehicleId, 10)
+                  : null
+              }
               error={createFieldErrors.items}
             />
           </div>
@@ -1777,6 +1783,13 @@ export function ServiceOrdersPage({
                     !reopenConfirmMode &&
                     !savingEdit
                   }
+                  vehicleId={
+                    Number.isFinite(Number.parseInt(editForm.vehicleId, 10)) &&
+                    Number.parseInt(editForm.vehicleId, 10) > 0
+                      ? Number.parseInt(editForm.vehicleId, 10)
+                      : null
+                  }
+                  excludeOrderId={editDetail.order.id}
                   error={editFieldErrors.items}
                 />
               </div>

@@ -239,6 +239,41 @@ pub struct ServiceOrderTotals {
     pub parts_total_cents: i64,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceHistoryVehicleMatch {
+    SameVehicle,
+    SameModel,
+    SameBrand,
+    None,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceHistoryPartSuggestion {
+    pub description: String,
+    pub quantity: i64,
+    pub unit_price_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceHistorySuggestion {
+    pub service_item_id: i64,
+    pub service_order_id: i64,
+    pub opened_at: String,
+    pub vehicle_id: i64,
+    pub vehicle_plate: String,
+    pub vehicle_brand: String,
+    pub vehicle_model: String,
+    pub vehicle_year: Option<i64>,
+    pub description: String,
+    pub labor_price_cents: i64,
+    pub parts: Vec<ServiceHistoryPartSuggestion>,
+    pub vehicle_match: ServiceHistoryVehicleMatch,
+    pub usage_count: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceOrderListItem {

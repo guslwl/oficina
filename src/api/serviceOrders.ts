@@ -1,5 +1,6 @@
 import type {
   CreateServiceOrderInput,
+  ServiceHistorySuggestion,
   ServiceOrder,
   ServiceOrderDetail,
   ServiceOrderItemInput,
@@ -71,4 +72,22 @@ export function updateServiceOrderItem(
 
 export function removeServiceOrderItem(itemId: number): Promise<ServiceOrderDetail> {
   return invokeCommand<ServiceOrderDetail>("remove_service_order_item", { itemId });
+}
+
+export interface SearchServiceHistoryParams {
+  query: string;
+  vehicleId?: number | null;
+  excludeOrderId?: number | null;
+  limit?: number;
+}
+
+export function searchServiceHistory(
+  params: SearchServiceHistoryParams,
+): Promise<ServiceHistorySuggestion[]> {
+  return invokeCommand<ServiceHistorySuggestion[]>("search_service_history", {
+    query: params.query.trim(),
+    vehicleId: params.vehicleId ?? null,
+    excludeOrderId: params.excludeOrderId ?? null,
+    limit: params.limit ?? null,
+  });
 }

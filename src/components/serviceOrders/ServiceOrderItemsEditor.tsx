@@ -1,9 +1,12 @@
 import { Plus, PlusSquare, Trash2, X } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import type { ServiceHistorySuggestion } from "../../types/serviceOrder";
 import { formatCurrencyCents } from "../../utils/money";
 import { Button } from "../ui/Button";
 import { CurrencyInput } from "../ui/CurrencyInput";
+import { ServiceDescriptionAutocomplete } from "./ServiceDescriptionAutocomplete";
 import {
+  applyServiceHistorySuggestion,
   computeDraftPartNetCents,
   computeDraftServiceNetCents,
   createEmptyPartRow,
@@ -11,6 +14,8 @@ import {
   type DraftItemsState,
   type DraftPartRow,
   type DraftServiceGroup,
+  type ServiceHistoryImportMode,
+  serviceGroupHasExistingData,
 } from "./serviceOrderDraft";
 
 export interface ServiceOrderItemsEditorProps {
@@ -19,6 +24,8 @@ export interface ServiceOrderItemsEditorProps {
   active: boolean;
   disabled?: boolean;
   shortcutsEnabled?: boolean;
+  vehicleId?: number | null;
+  excludeOrderId?: number | null;
   error?: string;
 }
 
@@ -175,6 +182,8 @@ export function ServiceOrderItemsEditor({
   active,
   disabled = false,
   shortcutsEnabled = true,
+  vehicleId = null,
+  excludeOrderId = null,
   error,
 }: ServiceOrderItemsEditorProps) {
   const inputRefs = useRef<Map<string, HTMLInputElement | null>>(new Map());
@@ -183,6 +192,10 @@ export function ServiceOrderItemsEditor({
     value.services[0]?.localKey ?? null,
   );
   const [confirmRemoveServiceKey, setConfirmRemoveServiceKey] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<{
+    serviceKey: string;
+    suggestion: ServiceHistorySuggestion;
+  } | null>(null);
 
   const latestRef = useRef({ value, onChange, activeServiceKey });
   latestRef.current = { value, onChange, activeServiceKey };
@@ -203,6 +216,9 @@ export function ServiceOrderItemsEditor({
       if (confirmRemoveServiceKey !== null) {
         setConfirmRemoveServiceKey(null);
       }
+      if (pendingImport !== null) {
+        setPendingImport(null);
+      }
       return;
     }
     if (!activeServiceKey || !value.services.some((s) => s.localKey === activeServiceKey)) {
@@ -214,7 +230,10 @@ export function ServiceOrderItemsEditor({
         setConfirmRemoveServiceKey(null);
       }
     }
-  }, [value.services, activeServiceKey, confirmRemoveServiceKey]);
+    if (pendingImport && !value.services.some((s) => s.localKey === pendingImport.serviceKey)) {
+      setPendingImport(null);
+    }
+  }, [value.services, activeServiceKey, confirmRemoveServiceKey, pendingImport]);
 
   useEffect(() => {
     if (!pendingFocusKey) {
@@ -315,14 +334,43 @@ export function ServiceOrderItemsEditor({
       services: value.services.filter((s) => s.localKey !== serviceKey),
     });
     setConfirmRemoveServiceKey((prev) => (prev === serviceKey ? null : prev));
+    setPendingImport((prev) => (prev?.serviceKey === serviceKey ? null : prev));
   }
 
   function handleRequestRemoveService(service: DraftServiceGroup) {
+    setPendingImport((prev) => (prev?.serviceKey === service.localKey ? null : prev));
     if (service.parts.length === 0) {
       removeService(service.localKey);
       return;
     }
     setConfirmRemoveServiceKey(service.localKey);
+  }
+
+  function applyHistoryImport(
+    serviceKey: string,
+    suggestion: ServiceHistorySuggestion,
+    mode: ServiceHistoryImportMode,
+  ) {
+    onChange({
+      ...value,
+      services: value.services.map((s) =>
+        s.localKey === serviceKey ? applyServiceHistorySuggestion(s, suggestion, mode) : s,
+      ),
+    });
+    setPendingImport(null);
+    setConfirmRemoveServiceKey((prev) => (prev === serviceKey ? null : prev));
+  }
+
+  function handleSelectHistorySuggestion(
+    service: DraftServiceGroup,
+    suggestion: ServiceHistorySuggestion,
+  ) {
+    setConfirmRemoveServiceKey((prev) => (prev === service.localKey ? null : prev));
+    if (!serviceGroupHasExistingData(service)) {
+      applyHistoryImport(service.localKey, suggestion, "replace");
+      return;
+    }
+    setPendingImport({ serviceKey: service.localKey, suggestion });
   }
 
   const isEmpty = value.services.length === 0 && value.standaloneParts.length === 0;
@@ -426,6 +474,8 @@ export function ServiceOrderItemsEditor({
               service.parts.length === 1 ? "1 peça" : `${service.parts.length} peças`;
             const isActiveService = activeServiceKey === service.localKey;
             const isConfirmingRemoval = confirmRemoveServiceKey === service.localKey;
+            const servicePendingImport =
+              pendingImport?.serviceKey === service.localKey ? pendingImport.suggestion : null;
 
             return (
               <div
@@ -491,6 +541,55 @@ export function ServiceOrderItemsEditor({
                   </div>
                 ) : null}
 
+                {servicePendingImport ? (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-950"
+                  >
+                    <span className="font-medium">
+                      Importar &ldquo;{servicePendingImport.description}&rdquo; da OS #
+                      {servicePendingImport.serviceOrderId}? Este serviço já possui valores ou peças
+                      preenchidos.
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={disabled}
+                        onClick={() => setPendingImport(null)}
+                      >
+                        Cancelar
+                      </Button>
+                      {servicePendingImport.parts.length > 0 ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={disabled}
+                          onClick={() =>
+                            applyHistoryImport(
+                              service.localKey,
+                              servicePendingImport,
+                              "append_parts",
+                            )
+                          }
+                        >
+                          Manter e adicionar peças
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={disabled}
+                        onClick={() =>
+                          applyHistoryImport(service.localKey, servicePendingImport, "replace")
+                        }
+                      >
+                        Substituir atuais
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+
                 <div className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,1fr)_128px_128px_auto] md:items-end">
                   <div className="min-w-0">
                     <label
@@ -499,14 +598,14 @@ export function ServiceOrderItemsEditor({
                     >
                       Serviço
                     </label>
-                    <input
+                    <ServiceDescriptionAutocomplete
                       id={`svc-desc-${service.localKey}`}
-                      ref={(el) => registerInputRef(service.localKey, el)}
-                      type="text"
+                      inputRef={(el) => registerInputRef(service.localKey, el)}
                       value={service.description}
                       disabled={disabled}
-                      onChange={(e) => {
-                        const description = e.target.value;
+                      vehicleId={vehicleId}
+                      excludeOrderId={excludeOrderId}
+                      onChange={(description) => {
                         onChange({
                           ...value,
                           services: value.services.map((s) =>
@@ -514,9 +613,9 @@ export function ServiceOrderItemsEditor({
                           ),
                         });
                       }}
-                      onKeyDown={preventEnterSubmit}
-                      placeholder="Ex.: Troca de óleo e filtros"
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500"
+                      onSelectSuggestion={(suggestion) =>
+                        handleSelectHistorySuggestion(service, suggestion)
+                      }
                     />
                   </div>
 
