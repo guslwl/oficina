@@ -5,7 +5,9 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::DbState;
-use crate::config::{DatabaseConfigState, clean_path_buf};
+use crate::config::{
+    DATABASE_EXTENSION, DEFAULT_DB_FILE_NAME, DatabaseConfigState, clean_path_buf,
+};
 use crate::error::{AppError, AppResult};
 use crate::models::database::DatabaseStatus;
 
@@ -66,7 +68,10 @@ pub async fn pick_database_file(
             .dialog()
             .file()
             .set_title("Abrir banco de dados")
-            .add_filter("Banco de Dados SQLite", &["db", "sqlite", "sqlite3"]);
+            .add_filter(
+                "Bancos de dados Oficina",
+                &[DATABASE_EXTENSION, "db", "sqlite", "sqlite3"],
+            );
         if let Some(dir) = initial_dir {
             builder = builder.set_directory(dir);
         }
@@ -102,8 +107,8 @@ pub async fn pick_new_database_file(
             .dialog()
             .file()
             .set_title("Criar novo banco de dados")
-            .set_file_name("oficina.db")
-            .add_filter("Banco de Dados SQLite", &["db", "sqlite", "sqlite3"]);
+            .set_file_name(DEFAULT_DB_FILE_NAME)
+            .add_filter("Banco de dados Oficina", &[DATABASE_EXTENSION]);
         if let Some(dir) = initial_dir {
             builder = builder.set_directory(dir);
         }
@@ -115,12 +120,9 @@ pub async fn pick_new_database_file(
     let Some(file_path) = picked else {
         return Ok(None);
     };
-    let mut path_buf = file_path.into_path().map_err(|err| {
+    let path_buf = file_path.into_path().map_err(|err| {
         AppError::validation_general(format!("Caminho selecionado não é suportado: {err}"))
     })?;
-    if path_buf.extension().is_none() {
-        path_buf.set_extension("db");
-    }
     Ok(Some(
         clean_path_buf(&path_buf).to_string_lossy().into_owned(),
     ))

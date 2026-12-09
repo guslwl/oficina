@@ -26,6 +26,18 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "fileAssociations": [
+      {
+        "ext": ["oficina"],
+        "name": "Banco de dados Oficina",
+        "description": "Banco de dados Oficina",
+        "mimeType": "application/x-oficina",
+        "exportedType": {
+          "identifier": "com.oficina.app.database",
+          "conformsTo": ["public.database"]
+        }
+      }
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

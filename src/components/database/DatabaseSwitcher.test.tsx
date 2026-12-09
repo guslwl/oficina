@@ -1,5 +1,6 @@
+import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
@@ -126,7 +127,7 @@ describe("App multi-database switching integration", () => {
 
     const defaultPath = "C:\\AppData\\com.oficina.app\\oficina.db";
     const externalPath = "D:\\Oficinas\\filial-b.db";
-    const createdPath = "D:\\Oficinas\\nova-unidade.db";
+    const createdPath = "D:\\Oficinas\\nova-unidade.oficina";
 
     const fixtures: Record<string, DbFixture> = {
       [defaultPath]: {
@@ -217,7 +218,7 @@ describe("App multi-database switching integration", () => {
       };
     }
 
-    mockIPC((cmd, args) => {
+    function invoke(cmd: string, args?: unknown) {
       const activeFixture = fixtures[activePath];
       switch (cmd) {
         case "get_database_status":
@@ -276,7 +277,9 @@ describe("App multi-database switching integration", () => {
         default:
           return null;
       }
-    });
+    }
+
+    mockIPC(invoke, { shouldMockEvents: true });
 
     render(<App />);
 
@@ -315,9 +318,24 @@ describe("App multi-database switching integration", () => {
 
     // Reset back to default DB
     await user.click(
-      screen.getByRole("button", { name: /Banco de dados ativo: nova-unidade\.db \(Externo\)/i }),
+      screen.getByRole("button", {
+        name: /Banco de dados ativo: nova-unidade\.oficina \(Externo\)/i,
+      }),
     );
     await user.click(screen.getByRole("menuitem", { name: /Voltar para o banco padrão/i }));
     expect(await screen.findByText("Cliente Matriz")).toBeInTheDocument();
+
+    // Opening a file from the operating system replaces the current database session.
+    activePath = createdPath;
+    await act(() => emit("oficina:database-opened", currentStatus()));
+    expect(await screen.findByText("Configure os dados da oficina")).toBeInTheDocument();
+    expect(screen.queryByText("Cliente Matriz")).not.toBeInTheDocument();
+
+    startupWarning = "Não foi possível abrir o arquivo inválido.oficina.";
+    await act(() => emit("oficina:database-opened", currentStatus()));
+    expect(await screen.findByText(startupWarning)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Banco de dados ativo: nova-unidade\.oficina/i }),
+    ).toBeInTheDocument();
   });
 });

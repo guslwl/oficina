@@ -114,22 +114,6 @@ function AppShell() {
     void loadSettings();
   }, [loadSettings]);
 
-  const loadDatabaseStatus = useCallback(async () => {
-    try {
-      const status = await getDatabaseStatus();
-      if (!isMountedRef.current || !status) {
-        return;
-      }
-      setDatabaseStatus(status);
-    } catch {
-      // Non-fatal on startup; database switcher stays hidden if status is unavailable
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadDatabaseStatus();
-  }, [loadDatabaseStatus]);
-
   useEffect(() => {
     let cancelled = false;
     let refreshTimer: number | null = null;
@@ -195,6 +179,50 @@ function AppShell() {
     },
     [loadSettings, showToast],
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    let receivedStatus = false;
+    let unlisten: (() => void) | undefined;
+
+    const subscribe = async () => {
+      try {
+        const dispose = await listen<DatabaseStatus>("oficina:database-opened", ({ payload }) => {
+          if (cancelled) return;
+          receivedStatus = true;
+          if (payload.startupWarning) {
+            setDatabaseStatus(payload);
+            setStartupWarningDismissed(false);
+          } else {
+            applyDatabaseChange(
+              payload,
+              `Banco de dados "${payload.fileName}" aberto com sucesso.`,
+            );
+          }
+        });
+        if (cancelled) {
+          dispose();
+          return;
+        }
+        unlisten = dispose;
+      } catch {
+        // Tauri events are unavailable in the browser preview.
+      }
+      if (cancelled || receivedStatus) return;
+      try {
+        const status = await getDatabaseStatus();
+        if (!cancelled && !receivedStatus && status) setDatabaseStatus(status);
+      } catch {
+        // Keep the database switcher hidden when startup status is unavailable.
+      }
+    };
+
+    void subscribe();
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [applyDatabaseChange]);
 
   const handleOpenExistingDatabase = useCallback(async () => {
     if (databaseBusy) {

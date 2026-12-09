@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -13,12 +14,19 @@ use crate::models::normalize_optional_text;
 use crate::models::portal::{DEFAULT_PORTAL_PORT, MIN_PORTAL_PORT, PortalConfig};
 
 pub const CONFIG_FILE_NAME: &str = "app-config.json";
-pub const DEFAULT_DB_FILE_NAME: &str = "oficina.db";
+pub const DATABASE_EXTENSION: &str = "oficina";
+pub const DEFAULT_DB_FILE_NAME: &str = "oficina.oficina";
+const LEGACY_DEFAULT_DB_FILE_NAME: &str = "oficina.db";
 pub const CURRENT_CONFIG_VERSION: u32 = 1;
 pub const MAX_RECENT_DATABASES: usize = 6;
 
 const fn default_config_version() -> u32 {
     CURRENT_CONFIG_VERSION
+}
+
+pub(crate) fn is_oficina_file(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(DATABASE_EXTENSION))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -299,7 +307,14 @@ impl DatabaseConfigState {
             ))
         })?;
 
-        let raw_default_db_path = data_dir.join(DEFAULT_DB_FILE_NAME);
+        let mut raw_default_db_path = data_dir.join(DEFAULT_DB_FILE_NAME);
+        let legacy_default = data_dir.join(LEGACY_DEFAULT_DB_FILE_NAME);
+        if !raw_default_db_path.try_exists().map_err(|err| {
+            AppError::internal(format!("Falha ao localizar o banco padrão: {err}"))
+        })? && legacy_default.is_file()
+        {
+            raw_default_db_path = legacy_default;
+        }
         let default_db_path = clean_path_buf(&raw_default_db_path);
         let config_path = clean_path_buf(&data_dir.join(CONFIG_FILE_NAME));
         let (mut config, mut startup_warning) = load_app_config(&config_path);
@@ -365,6 +380,29 @@ impl DatabaseConfigState {
     pub fn active_path(&self) -> AppResult<PathBuf> {
         let runtime = self.lock_runtime()?;
         Ok(runtime.active_db_path.clone())
+    }
+
+    #[cfg(any(desktop, test))]
+    pub(crate) fn open_associated_database(
+        &self,
+        db_state: &DbState,
+        path: &Path,
+    ) -> AppResult<DatabaseStatus> {
+        let result = path
+            .to_str()
+            .ok_or_else(|| AppError::validation_general("O caminho do arquivo não é suportado."))
+            .and_then(|path| self.switch_to_existing(db_state, path));
+        match result {
+            Ok(status) => Ok(status),
+            Err(err) => {
+                let mut runtime = self.lock_runtime()?;
+                runtime.startup_warning = Some(format!(
+                    "Não foi possível abrir o arquivo {}: {err}",
+                    path.display()
+                ));
+                Ok(runtime.to_status())
+            }
+        }
     }
 
     pub fn switch_to_existing(
@@ -434,7 +472,20 @@ impl DatabaseConfigState {
         }
 
         let mut runtime = self.lock_runtime()?;
-        let target = PathBuf::from(trimmed);
+        let mut target = PathBuf::from(trimmed);
+        if target.file_name().is_none() {
+            return Err(AppError::validation_general(
+                "Informe um nome para o novo banco de dados.",
+            ));
+        }
+        if target.extension().is_none_or(OsStr::is_empty) {
+            target.set_extension(DATABASE_EXTENSION);
+        }
+        if !is_oficina_file(&target) {
+            return Err(AppError::validation_general(
+                "O novo banco deve usar a extensão .oficina.",
+            ));
+        }
         if paths_equivalent(&target, &runtime.default_db_path) {
             return Err(AppError::conflict(
                 "Este é o caminho do banco padrão do aplicativo. Escolha outro local ou nome de arquivo.",
@@ -657,6 +708,51 @@ mod tests {
     }
 
     #[test]
+    fn legacy_default_database_keeps_its_data() -> TestResult {
+        let data_dir = tempfile::tempdir()?;
+        let legacy_path = data_dir.path().join(LEGACY_DEFAULT_DB_FILE_NAME);
+        let conn = db::open_db(&legacy_path)?;
+        seed_workshop_and_client(&conn, "Oficina existente", "Cliente existente")?;
+        drop(conn);
+
+        let (config, conn) = DatabaseConfigState::init_from_data_dir(data_dir.path())?;
+        assert!(config.status()?.is_default);
+        assert_eq!(config.active_path()?, clean_path_buf(&legacy_path));
+        assert_eq!(list_clients_db(&conn, None)?[0].name, "Cliente existente");
+        assert!(!data_dir.path().join(DEFAULT_DB_FILE_NAME).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn associated_file_switches_only_when_valid() -> TestResult {
+        let data_dir = tempfile::tempdir()?;
+        let (config, conn) = DatabaseConfigState::init_from_data_dir(data_dir.path())?;
+        let state = DbState::new(conn);
+        let path = data_dir.path().join("Filial São Paulo.OFICINA");
+        let external = db::create_new_db(&path)?;
+        seed_workshop_and_client(&external, "Filial", "Cliente da filial")?;
+        drop(external);
+
+        let opened = config.open_associated_database(&state, &path)?;
+        assert_eq!(opened.file_name, "Filial São Paulo.OFICINA");
+        assert!(opened.startup_warning.is_none());
+
+        let invalid = data_dir.path().join("inválido.oficina");
+        std::fs::write(&invalid, b"invalid")?;
+        let rejected = config.open_associated_database(&state, &invalid)?;
+        assert_eq!(rejected.active_path, opened.active_path);
+        assert!(rejected.startup_warning.is_some());
+        assert_eq!(
+            list_clients_db(&*state.conn()?, None)?[0].name,
+            "Cliente da filial"
+        );
+
+        let (reopened, _) = DatabaseConfigState::init_from_data_dir(data_dir.path())?;
+        assert_eq!(reopened.active_path()?, clean_path_buf(&path));
+        Ok(())
+    }
+
+    #[test]
     fn runtime_switches_creates_and_resets_databases() -> TestResult {
         let data_dir = tempfile::tempdir()?;
         let external_dir = tempfile::tempdir()?;
@@ -673,11 +769,13 @@ mod tests {
         assert_eq!(initial_status.file_name, DEFAULT_DB_FILE_NAME);
 
         // Create external DB and switch to it
-        let filial_path = external_dir.path().join("filial-norte.db");
+        let filial_path = external_dir.path().join("filial-norte");
         let filial_status =
             config_state.create_and_switch(&db_state, &filial_path.to_string_lossy())?;
         assert!(!filial_status.is_default);
-        assert_eq!(filial_status.file_name, "filial-norte.db");
+        assert_eq!(filial_status.file_name, "filial-norte.oficina");
+        assert!(filial_path.with_extension(DATABASE_EXTENSION).is_file());
+        assert!(!filial_path.exists());
         assert_eq!(filial_status.recent_databases.len(), 1);
 
         {
@@ -732,7 +830,7 @@ mod tests {
             seed_workshop_and_client(&guard, "Oficina Padrão Ltda", "Cliente Padrão")?;
         }
 
-        let filial_path = external_dir.path().join("filial-sul.db");
+        let filial_path = external_dir.path().join("filial-sul.oficina");
         config_state.create_and_switch(&db_state, &filial_path.to_string_lossy())?;
         {
             let guard = db_state.conn()?;
@@ -790,7 +888,7 @@ mod tests {
             Some("sk_live_test_123")
         );
 
-        let filial_path = external_dir.path().join("filial-api.db");
+        let filial_path = external_dir.path().join("filial-api.oficina");
         config_state.create_and_switch(&db_state, &filial_path.to_string_lossy())?;
         assert_eq!(
             config_state.simples_api_key()?.as_deref(),
@@ -842,7 +940,7 @@ mod tests {
         assert_eq!(config_state.mcp_config()?, updated);
 
         // Switching DB preserves MCP config
-        let filial_path = external_dir.path().join("filial-mcp.db");
+        let filial_path = external_dir.path().join("filial-mcp.oficina");
         config_state.create_and_switch(&db_state, &filial_path.to_string_lossy())?;
         assert_eq!(config_state.mcp_config()?, updated);
 
@@ -892,7 +990,7 @@ mod tests {
         config_state.set_portal_config(updated.clone())?;
         assert_eq!(config_state.portal_config()?, updated);
 
-        let filial_path = external_dir.path().join("filial-portal.db");
+        let filial_path = external_dir.path().join("filial-portal.oficina");
         config_state.create_and_switch(&db_state, &filial_path.to_string_lossy())?;
         assert_eq!(config_state.portal_config()?, updated);
 
