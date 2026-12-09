@@ -89,6 +89,7 @@ describe("WorkshopSettingsModal MCP integration section", () => {
       </ToastProvider>,
     );
 
+    await user.click(screen.getByRole("tab", { name: "Integração IA" }));
     expect(await screen.findByText("Integração IA (MCP)")).toBeInTheDocument();
     expect(screen.getByText("Inativo")).toBeInTheDocument();
 
@@ -154,6 +155,7 @@ describe("WorkshopSettingsModal MCP integration section", () => {
       </ToastProvider>,
     );
 
+    await user.click(screen.getByRole("tab", { name: "Integração IA" }));
     expect(await screen.findByText("Ativo")).toBeInTheDocument();
     const portInput = screen.getByLabelText("Porta local");
     await user.clear(portInput);

@@ -47,6 +47,7 @@ import type {
   ServiceOrderTotals,
 } from "../types/serviceOrder";
 import type { VehicleWithClient } from "../types/vehicle";
+import { celebrateCompletion } from "../utils/celebrateCompletion";
 import { formatDate, formatDateTime, formatPlate, toOptionalTrimmed } from "../utils/format";
 import { centsToInputValue, formatCurrencyCents, parseCurrencyToCents } from "../utils/money";
 
@@ -343,53 +344,53 @@ function OrderActionButtons({
   if (isArchived) {
     return (
       <Button
+        data-cuelume-tap="open"
         variant="ghost"
         size="sm"
+        title="Desarquivar"
         aria-label={`Desarquivar OS #${order.id}`}
         icon={<ArchiveRestore className="h-3.5 w-3.5 text-emerald-700" />}
         onClick={() => onRequestUnarchive(order)}
         className="text-emerald-700 hover:bg-emerald-50"
-      >
-        Desarquivar
-      </Button>
+      />
     );
   }
 
   return (
     <>
       <Button
+        data-cuelume-tap="open"
         variant="ghost"
         size="sm"
+        title="Imprimir / PDF"
         aria-label={`Imprimir / PDF OS #${order.id}`}
         icon={<Printer className="h-3.5 w-3.5" />}
         loading={isRowBusy && loadingAction === "print"}
         disabled={isAnyOrderLoading}
         onClick={() => onOpenPrint(order.id)}
-      >
-        Imprimir / PDF
-      </Button>
+      />
       <Button
+        data-cuelume-tap="open"
         variant="ghost"
         size="sm"
+        title="Editar"
         aria-label={`Editar OS #${order.id}`}
         icon={<Pencil className="h-3.5 w-3.5" />}
         loading={isRowBusy && loadingAction === "edit"}
         disabled={isAnyOrderLoading}
         onClick={() => onOpenEdit(order.id)}
-      >
-        Editar
-      </Button>
+      />
       <Button
+        data-cuelume-tap="open"
         variant="ghost"
         size="sm"
+        title="Arquivar"
         aria-label={`Arquivar OS #${order.id}`}
         icon={<Archive className="h-3.5 w-3.5" />}
         disabled={isAnyOrderLoading}
         onClick={() => onRequestArchive(order)}
         className="text-slate-600 hover:bg-red-50 hover:text-red-600 focus-visible:bg-red-50 focus-visible:text-red-600 focus-visible:ring-red-500"
-      >
-        Arquivar
-      </Button>
+      />
     </>
   );
 }
@@ -823,6 +824,7 @@ export function ServiceOrdersPage({
       return;
     }
 
+    const previousStatus = editDetail.order.status;
     setSavingEdit(true);
     setSavingAndPrinting(openPrintAfterSave);
     setEditError(null);
@@ -840,6 +842,9 @@ export function ServiceOrdersPage({
         items: parsed.items,
       });
       syncEditState(updated);
+      if (previousStatus !== "completed" && updated.order.status === "completed") {
+        celebrateCompletion();
+      }
       showToast({
         message: `OS #${updated.order.id} atualizada com sucesso.`,
         variant: "success",
@@ -989,6 +994,9 @@ export function ServiceOrdersPage({
     setQuickStatusSavingId(order.id);
     try {
       await updateServiceOrderStatus(order.id, nextStatus);
+      if (order.status !== "completed" && nextStatus === "completed") {
+        celebrateCompletion();
+      }
       setStatusConfirmTarget(null);
       showToast({
         message: `Status da OS #${order.id} alterado para ${STATUS_LABELS[nextStatus]}.`,
@@ -1125,23 +1133,10 @@ export function ServiceOrdersPage({
             ) : null}
           </div>
 
-          <select
-            aria-label="Filtrar por status"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as ServiceOrderStatus | "")}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
-          >
-            <option value="">Todos os status</option>
-            {ALL_STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {STATUS_LABELS[status]}
-              </option>
-            ))}
-          </select>
-
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 select-none hover:bg-slate-50">
             <input
               type="checkbox"
+              data-cuelume-toggle=""
               checked={showArchived}
               onChange={(e) => setShowArchived(e.target.checked)}
               className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
@@ -1152,7 +1147,7 @@ export function ServiceOrdersPage({
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <fieldset
-            aria-label="Filtros rápidos por status"
+            aria-label="Filtrar por status"
             className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0"
           >
             {STATUS_FILTER_PILLS.map((pill) => {
@@ -1162,10 +1157,11 @@ export function ServiceOrdersPage({
                   key={pill.label}
                   type="button"
                   aria-pressed={isSelected}
+                  data-cuelume-select=""
                   onClick={() => setStatusFilter(pill.value)}
                   className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer ${
                     isSelected
-                      ? "border-blue-600 bg-blue-600 text-white"
+                      ? "border-blue-600 bg-blue-600 text-[#fff]"
                       : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                   }`}
                 >
@@ -1318,6 +1314,7 @@ export function ServiceOrdersPage({
                           </div>
                           {!isArchived ? (
                             <select
+                              data-cuelume-select=""
                               aria-label={`Alterar status da OS #${order.id}`}
                               value={order.status}
                               disabled={quickStatusSavingId === order.id}
@@ -1727,6 +1724,7 @@ export function ServiceOrdersPage({
                     Status *
                   </label>
                   <select
+                    data-cuelume-select=""
                     id="edit-os-status"
                     value={editForm.status}
                     disabled={savingEdit}

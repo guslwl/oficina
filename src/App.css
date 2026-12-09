@@ -63,3 +63,104 @@
     -webkit-print-color-adjust: exact;
   }
 }
+
+:root {
+  --paper-white: var(--color-white);
+  --paper-slate-50: var(--color-slate-50);
+  --paper-slate-100: var(--color-slate-100);
+  --paper-slate-200: var(--color-slate-200);
+  --paper-slate-300: var(--color-slate-300);
+  --paper-slate-400: var(--color-slate-400);
+  --paper-slate-500: var(--color-slate-500);
+  --paper-slate-600: var(--color-slate-600);
+  --paper-slate-700: var(--color-slate-700);
+  --paper-slate-800: var(--color-slate-800);
+  --paper-slate-900: var(--color-slate-900);
+  --paper-slate-950: var(--color-slate-950);
+  --paper-emerald-50: var(--color-emerald-50);
+  --paper-emerald-200: var(--color-emerald-200);
+  --paper-emerald-700: var(--color-emerald-700);
+  --paper-emerald-800: var(--color-emerald-800);
+}
+
+@media screen {
+  .print-colors {
+    color-scheme: light;
+    --color-white: var(--paper-white);
+    --color-slate-50: var(--paper-slate-50);
+    --color-slate-100: var(--paper-slate-100);
+    --color-slate-200: var(--paper-slate-200);
+    --color-slate-300: var(--paper-slate-300);
+    --color-slate-400: var(--paper-slate-400);
+    --color-slate-500: var(--paper-slate-500);
+    --color-slate-600: var(--paper-slate-600);
+    --color-slate-700: var(--paper-slate-700);
+    --color-slate-800: var(--paper-slate-800);
+    --color-slate-900: var(--paper-slate-900);
+    --color-slate-950: var(--paper-slate-950);
+    --color-emerald-50: var(--paper-emerald-50);
+    --color-emerald-200: var(--paper-emerald-200);
+    --color-emerald-700: var(--paper-emerald-700);
+    --color-emerald-800: var(--paper-emerald-800);
+  }
+
+  [data-theme="dark"] .app-surface {
+    color-scheme: dark;
+    --color-white: #202b3b;
+    --color-slate-50: #151d2a;
+    --color-slate-100: #273449;
+    --color-slate-200: #35445a;
+    --color-slate-300: #53637c;
+    --color-slate-400: #8c9bb0;
+    --color-slate-500: #a8b5c7;
+    --color-slate-600: #acb9cc;
+    --color-slate-700: #c3cfe0;
+    --color-slate-800: #dbe3ef;
+    --color-slate-900: #eff4fb;
+    --color-slate-950: #f7f9fd;
+    --color-blue-50: #1d3151;
+    --color-blue-100: #263b5b;
+    --color-blue-200: #395981;
+    --color-blue-300: #6d9ddd;
+    --color-blue-700: #9bc4ff;
+    --color-blue-800: #b5d3ff;
+    --color-blue-900: #d1e4ff;
+    --color-blue-950: #e4efff;
+    --color-red-50: #3b232c;
+    --color-red-100: #4c2833;
+    --color-red-200: #70434c;
+    --color-red-600: #fb8799;
+    --color-red-700: #ffabb8;
+    --color-red-800: #ffc3cd;
+    --color-red-900: #ffd6dc;
+    --color-amber-50: #362b1b;
+    --color-amber-100: #44351e;
+    --color-amber-200: #625031;
+    --color-amber-300: #7f6537;
+    --color-amber-600: #edbd69;
+    --color-amber-700: #f1c77f;
+    --color-amber-800: #f6d597;
+    --color-amber-900: #f9e2b3;
+    --color-amber-950: #fcebc9;
+    --color-emerald-50: #19382f;
+    --color-emerald-100: #224638;
+    --color-emerald-200: #376452;
+    --color-emerald-600: #78d6b0;
+    --color-emerald-700: #90dfbe;
+    --color-emerald-800: #a7e8cb;
+    --color-cyan-50: #1b3541;
+    --color-cyan-700: #8ad5ec;
+    --color-indigo-50: #2d3051;
+    --color-indigo-200: #4c527e;
+    --color-indigo-600: #aab6ff;
+    --color-indigo-700: #c1c9ff;
+  }
+
+  [data-theme="dark"] .app-surface .accent-fill {
+    --color-blue-700: #1d4ed8;
+    --color-blue-800: #1e40af;
+    --color-red-600: #dc2626;
+    --color-red-700: #b91c1c;
+    --color-red-800: #991b1b;
+  }
+}

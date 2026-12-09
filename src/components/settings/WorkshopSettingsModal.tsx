@@ -31,9 +31,11 @@ import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Modal } from "../ui/Modal";
 import { useToast } from "../ui/Toast";
+import { AppearanceSettings } from "./AppearanceSettings";
 
 export interface WorkshopSettingsModalProps {
   open: boolean;
+  workshopAvailable?: boolean;
   settings: WorkshopSettings;
   onClose: () => void;
   onSaved: (updated: WorkshopSettings) => void;
@@ -148,13 +150,44 @@ export function buildMcpSetupPrompt(port: number): string {
   ].join("\n");
 }
 
+const SETTINGS_TABS = [
+  { id: "workshop", label: "Oficina" },
+  { id: "appearance", label: "Aparência" },
+  { id: "plates", label: "Consulta de placas" },
+  { id: "mcp", label: "Integração IA" },
+  { id: "portal", label: "Portal externo" },
+] as const;
+
+type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
+
 export function WorkshopSettingsModal({
   open,
   settings,
+  workshopAvailable = true,
   onClose,
   onSaved,
 }: WorkshopSettingsModalProps) {
   const { showToast } = useToast();
+  const tabsId = useId();
+  const [tab, setTab] = useState<SettingsTab>("workshop");
+  const currentTab = workshopAvailable ? tab : "appearance";
+
+  function showFieldErrors(errors: Record<string, string>) {
+    setFieldErrors(errors);
+    const field = Object.keys(errors)[0];
+    if (field?.startsWith("mcp")) setTab("mcp");
+    else if (field?.startsWith("portal")) setTab("portal");
+    else if (field) setTab("workshop");
+  }
+
+  function panelProps(id: SettingsTab) {
+    return {
+      id: `${tabsId}-panel-${id}`,
+      role: "tabpanel",
+      "aria-labelledby": `${tabsId}-tab-${id}`,
+      hidden: currentTab !== id,
+    };
+  }
   const apiKeyInputId = useId();
   const mcpPortInputId = useId();
   const mcpEnabledInputId = useId();
@@ -258,6 +291,7 @@ export function WorkshopSettingsModal({
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
+      setTab("workshop");
       const snapshot = settingsToSnapshot(settings);
       setLegalName(snapshot.legalName);
       setTradeName(snapshot.tradeName);
@@ -467,9 +501,9 @@ export function WorkshopSettingsModal({
       } catch (error) {
         if (error instanceof AppError) {
           if (error.field === "port") {
-            setFieldErrors({ mcpPort: error.message });
+            showFieldErrors({ mcpPort: error.message });
           } else if (error.field) {
-            setFieldErrors({ [error.field]: error.message });
+            showFieldErrors({ [error.field]: error.message });
           } else {
             setErrorMessage(error.message);
           }
@@ -496,11 +530,11 @@ export function WorkshopSettingsModal({
       } catch (error) {
         if (error instanceof AppError) {
           if (error.field === "port") {
-            setFieldErrors({ portalPort: error.message });
+            showFieldErrors({ portalPort: error.message });
           } else if (error.field === "password") {
-            setFieldErrors({ portalPassword: error.message });
+            showFieldErrors({ portalPassword: error.message });
           } else if (error.field) {
-            setFieldErrors({ [error.field]: error.message });
+            showFieldErrors({ [error.field]: error.message });
           } else {
             setErrorMessage(error.message);
           }
@@ -516,7 +550,7 @@ export function WorkshopSettingsModal({
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (saving) {
+    if (saving || !workshopAvailable) {
       return;
     }
     setErrorMessage(null);
@@ -560,7 +594,7 @@ export function WorkshopSettingsModal({
 
     if (!workshopDirty && (apiKeyDirty || mcpDirty || portalDirty) && !trimmedLegalName) {
       if (Object.keys(nextErrors).length > 0) {
-        setFieldErrors(nextErrors);
+        showFieldErrors(nextErrors);
         return;
       }
       setSaving(true);
@@ -604,7 +638,7 @@ export function WorkshopSettingsModal({
     }
 
     if (Object.keys(nextErrors).length > 0) {
-      setFieldErrors(nextErrors);
+      showFieldErrors(nextErrors);
       return;
     }
 
@@ -629,7 +663,7 @@ export function WorkshopSettingsModal({
       } catch (error) {
         if (error instanceof AppError) {
           if (error.field) {
-            setFieldErrors({ [error.field]: error.message });
+            showFieldErrors({ [error.field]: error.message });
           } else {
             setErrorMessage(error.message);
           }
@@ -664,17 +698,18 @@ export function WorkshopSettingsModal({
       open={open}
       onClose={handleRequestClose}
       dismissible={!saving}
-      title="Configurações da Mecânica"
-      description="Dados exibidos no cabeçalho de impressão e PDF das Ordens de Serviço."
+      title="Configurações"
       size="lg"
       footer={
         <>
           <Button variant="secondary" onClick={handleRequestClose} disabled={saving}>
-            Cancelar
+            {currentTab === "appearance" && !isDirty ? "Fechar configurações" : "Cancelar"}
           </Button>
-          <Button type="submit" form="workshop-settings-form" loading={saving}>
-            Salvar Configurações
-          </Button>
+          {workshopAvailable && (currentTab !== "appearance" || isDirty) ? (
+            <Button type="submit" form="workshop-settings-form" loading={saving}>
+              Salvar Configurações
+            </Button>
+          ) : null}
         </>
       }
     >
@@ -708,6 +743,56 @@ export function WorkshopSettingsModal({
         </div>
       ) : null}
 
+      <div
+        role="tablist"
+        aria-label="Seções de configurações"
+        className="mb-5 flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1"
+      >
+        {SETTINGS_TABS.map(({ id, label }, index) => {
+          const selected = currentTab === id;
+          return (
+            <button
+              key={id}
+              id={`${tabsId}-tab-${id}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls={`${tabsId}-panel-${id}`}
+              tabIndex={selected ? 0 : -1}
+              disabled={saving || (!workshopAvailable && id !== "appearance")}
+              data-cuelume-select=""
+              onClick={() => setTab(id)}
+              onKeyDown={(event) => {
+                if (!workshopAvailable) return;
+                const last = SETTINGS_TABS.length - 1;
+                const nextIndex = {
+                  ArrowLeft: index === 0 ? last : index - 1,
+                  ArrowRight: index === last ? 0 : index + 1,
+                  Home: 0,
+                  End: last,
+                }[event.key];
+                if (nextIndex === undefined) return;
+                event.preventDefault();
+                const next = SETTINGS_TABS[nextIndex].id;
+                setTab(next);
+                document.getElementById(`${tabsId}-tab-${next}`)?.focus();
+              }}
+              className={`rounded-md px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-blue-500 disabled:opacity-50 ${
+                selected
+                  ? "bg-white text-blue-700 shadow-xs"
+                  : "cursor-pointer text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div {...panelProps("appearance")}>
+        <AppearanceSettings />
+      </div>
+
       <form id="workshop-settings-form" noValidate onSubmit={handleSubmit} className="space-y-4">
         {errorMessage ? (
           <div
@@ -718,99 +803,104 @@ export function WorkshopSettingsModal({
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="sm:col-span-2">
+        <div {...panelProps("workshop")}>
+          <p className="mb-4 text-sm text-slate-600">
+            Dados exibidos no cabeçalho de impressão e PDF das Ordens de Serviço.
+          </p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <Input
+                label="Razão Social *"
+                value={legalName}
+                onChange={(e) => {
+                  setLegalName(e.target.value);
+                  clearFieldError("legalName");
+                }}
+                placeholder="Ex.: Auto Mecânica Silva Ltda"
+                autoComplete="organization"
+                error={fieldErrors.legalName}
+                disabled={saving}
+                required
+              />
+            </div>
+
             <Input
-              label="Razão Social *"
-              value={legalName}
+              label="Nome Fantasia"
+              value={tradeName}
               onChange={(e) => {
-                setLegalName(e.target.value);
-                clearFieldError("legalName");
+                setTradeName(e.target.value);
+                clearFieldError("tradeName");
               }}
-              placeholder="Ex.: Auto Mecânica Silva Ltda"
+              placeholder="Ex.: Oficina do Silva"
               autoComplete="organization"
-              error={fieldErrors.legalName}
+              error={fieldErrors.tradeName}
               disabled={saving}
-              required
             />
-          </div>
 
-          <Input
-            label="Nome Fantasia"
-            value={tradeName}
-            onChange={(e) => {
-              setTradeName(e.target.value);
-              clearFieldError("tradeName");
-            }}
-            placeholder="Ex.: Oficina do Silva"
-            autoComplete="organization"
-            error={fieldErrors.tradeName}
-            disabled={saving}
-          />
-
-          <Input
-            label="CNPJ"
-            value={cnpj}
-            onChange={(e) => {
-              setCnpj(e.target.value);
-              clearFieldError("cnpj");
-            }}
-            onBlur={() => setCnpj((prev) => formatCpfCnpj(prev))}
-            placeholder="00.000.000/0001-00"
-            inputMode="numeric"
-            autoComplete="off"
-            error={fieldErrors.cnpj}
-            disabled={saving}
-          />
-
-          <div className="sm:col-span-2">
             <Input
-              label="Endereço"
-              value={address}
+              label="CNPJ"
+              value={cnpj}
               onChange={(e) => {
-                setAddress(e.target.value);
-                clearFieldError("address");
+                setCnpj(e.target.value);
+                clearFieldError("cnpj");
               }}
-              placeholder="Rua, número, bairro, cidade - UF"
-              autoComplete="street-address"
-              error={fieldErrors.address}
+              onBlur={() => setCnpj((prev) => formatCpfCnpj(prev))}
+              placeholder="00.000.000/0001-00"
+              inputMode="numeric"
+              autoComplete="off"
+              error={fieldErrors.cnpj}
+              disabled={saving}
+            />
+
+            <div className="sm:col-span-2">
+              <Input
+                label="Endereço"
+                value={address}
+                onChange={(e) => {
+                  setAddress(e.target.value);
+                  clearFieldError("address");
+                }}
+                placeholder="Rua, número, bairro, cidade - UF"
+                autoComplete="street-address"
+                error={fieldErrors.address}
+                disabled={saving}
+              />
+            </div>
+
+            <Input
+              label="Telefone"
+              type="tel"
+              value={phone}
+              onChange={(e) => {
+                setPhone(e.target.value);
+                clearFieldError("phone");
+              }}
+              onBlur={() => setPhone((prev) => formatPhone(prev))}
+              placeholder="(11) 99999-9999"
+              inputMode="tel"
+              autoComplete="tel"
+              error={fieldErrors.phone}
+              disabled={saving}
+            />
+
+            <Input
+              label="E-mail"
+              type="email"
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                clearFieldError("email");
+              }}
+              placeholder="contato@oficina.com.br"
+              inputMode="email"
+              autoComplete="email"
+              error={fieldErrors.email}
               disabled={saving}
             />
           </div>
-
-          <Input
-            label="Telefone"
-            type="tel"
-            value={phone}
-            onChange={(e) => {
-              setPhone(e.target.value);
-              clearFieldError("phone");
-            }}
-            onBlur={() => setPhone((prev) => formatPhone(prev))}
-            placeholder="(11) 99999-9999"
-            inputMode="tel"
-            autoComplete="tel"
-            error={fieldErrors.phone}
-            disabled={saving}
-          />
-
-          <Input
-            label="E-mail"
-            type="email"
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              clearFieldError("email");
-            }}
-            placeholder="contato@oficina.com.br"
-            inputMode="email"
-            autoComplete="email"
-            error={fieldErrors.email}
-            disabled={saving}
-          />
         </div>
 
-        <div className="space-y-3 border-t border-slate-200 pt-4">
+        <div {...panelProps("plates")} className="space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
@@ -934,7 +1024,7 @@ export function WorkshopSettingsModal({
           ) : null}
         </div>
 
-        <div className="space-y-3 border-t border-slate-200 pt-4">
+        <div {...panelProps("mcp")} className="space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Integração IA (MCP)</h3>
@@ -1060,7 +1150,7 @@ export function WorkshopSettingsModal({
           })()}
         </div>
 
-        <div className="space-y-3 border-t border-slate-200 pt-4">
+        <div {...panelProps("portal")} className="space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Portal Externo (Celular)</h3>

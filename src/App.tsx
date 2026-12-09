@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { AlertCircle, AlertTriangle, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { initializePreferences } from "./components/settings/AppearanceSettings";
 import "./App.css";
 import {
   createDatabase,
@@ -403,20 +404,7 @@ function AppShell() {
     setPrintDetail(detail);
   }, []);
 
-  const handleOpenSettings = useCallback(() => {
-    if (settingsStatus === "error") {
-      showToast({
-        message: "Recarregue as configurações da oficina antes de editar.",
-        variant: "error",
-        actionLabel: "Tentar novamente",
-        onAction: () => {
-          void loadSettings();
-        },
-      });
-      return;
-    }
-    setSettingsModalOpen(true);
-  }, [settingsStatus, showToast, loadSettings]);
+  const handleOpenSettings = useCallback(() => setSettingsModalOpen(true), []);
 
   const workshopDisplayName =
     workshopSettings.tradeName?.trim() || workshopSettings.legalName.trim() || "Oficina";
@@ -574,6 +562,7 @@ function AppShell() {
 
         <WorkshopSettingsModal
           open={settingsModalOpen}
+          workshopAvailable={settingsStatus === "loaded"}
           settings={workshopSettings}
           onClose={() => setSettingsModalOpen(false)}
           onSaved={(updated) => {
@@ -599,6 +588,7 @@ function AppShell() {
 }
 
 function App() {
+  useEffect(initializePreferences, []);
   return (
     <ToastProvider>
       <AppShell />

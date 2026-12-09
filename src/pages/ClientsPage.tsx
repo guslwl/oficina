@@ -123,15 +123,15 @@ function ClientActionButtons({
   if (isArchived) {
     return (
       <Button
+        data-cuelume-tap="open"
         variant="ghost"
         size="sm"
         icon={<ArchiveRestore className="h-3.5 w-3.5" />}
+        title="Desarquivar"
         aria-label={`Desarquivar cliente ${client.name}`}
         onClick={() => onUnarchive(client)}
         className="text-emerald-700 hover:bg-emerald-50"
-      >
-        Desarquivar
-      </Button>
+      />
     );
   }
 
@@ -139,34 +139,34 @@ function ClientActionButtons({
     <>
       {onNavigate ? (
         <Button
+          data-cuelume-tap="navigate"
           variant="ghost"
           size="sm"
           icon={<Car className="h-3.5 w-3.5" />}
           title={`Ver veículos de ${client.name}`}
+          aria-label={`Ver veículos de ${client.name}`}
           onClick={() => onNavigate("vehicles", { clientId: client.id })}
-        >
-          Veículos
-        </Button>
+        />
       ) : null}
       <Button
+        data-cuelume-tap="open"
         variant="ghost"
         size="sm"
         icon={<Pencil className="h-3.5 w-3.5" />}
+        title="Editar"
         aria-label={`Editar cliente ${client.name}`}
         onClick={() => onEdit(client)}
-      >
-        Editar
-      </Button>
+      />
       <Button
+        data-cuelume-tap="open"
         variant="ghost"
         size="sm"
         icon={<Archive className="h-3.5 w-3.5" />}
+        title="Arquivar"
         aria-label={`Arquivar cliente ${client.name}`}
         onClick={() => onArchive(client)}
         className="text-slate-600 hover:bg-red-50 hover:text-red-700"
-      >
-        Arquivar
-      </Button>
+      />
     </>
   );
 }
@@ -576,6 +576,7 @@ export function ClientsPage({
         <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 select-none hover:bg-slate-50">
           <input
             type="checkbox"
+            data-cuelume-toggle=""
             checked={showArchived}
             onChange={(e) => setShowArchived(e.target.checked)}
             className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"

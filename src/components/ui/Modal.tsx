@@ -87,7 +87,7 @@ function unlockBodyScroll() {
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   const candidates = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
   return candidates.filter((el) => {
-    if (el.hasAttribute("disabled") || el.hasAttribute("hidden")) {
+    if (el.hasAttribute("disabled") || el.closest("[hidden]")) {
       return false;
     }
     if (el.getAttribute("aria-hidden") === "true" || el.closest("[aria-hidden='true']")) {
@@ -249,12 +249,12 @@ export function Modal({
         aria-hidden="true"
         data-testid="modal-backdrop"
         onClick={dismissible ? onClose : undefined}
-        className="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px]"
+        className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
       />
       <div
         ref={panelRef}
         tabIndex={-1}
-        className={`relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl focus:outline-none ${SIZE_CLASSES[size]}`}
+        className={`app-surface relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl focus:outline-none ${SIZE_CLASSES[size]}`}
       >
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
           <div className="min-w-0">
@@ -270,6 +270,7 @@ export function Modal({
           <button
             type="button"
             aria-label="Fechar"
+            data-cuelume-close=""
             disabled={!dismissible}
             onClick={dismissible ? onClose : undefined}
             className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-500 cursor-pointer"

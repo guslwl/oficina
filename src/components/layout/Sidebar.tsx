@@ -224,6 +224,7 @@ export function Sidebar({
             const isActive = activeScreen === item.id;
             return (
               <button
+                data-cuelume-navigate=""
                 key={item.id}
                 type="button"
                 aria-current={isActive ? "page" : undefined}
@@ -264,13 +265,12 @@ export function Sidebar({
           <button
             type="button"
             onClick={handleSettingsClick}
-            aria-label={
-              settingsIncomplete ? "Configurações da Mecânica (configuração pendente)" : undefined
-            }
+            data-cuelume-open=""
+            aria-label={settingsIncomplete ? "Configurações (configuração pendente)" : undefined}
             className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 cursor-pointer"
           >
             <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate">Configurações da Mecânica</span>
+            <span className="min-w-0 flex-1 truncate">Configurações</span>
             {settingsIncomplete ? (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-300">
                 <span className="h-1.5 w-1.5 rounded-full bg-amber-400" aria-hidden="true" />
