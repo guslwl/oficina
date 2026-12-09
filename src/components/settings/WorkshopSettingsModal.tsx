@@ -1,4 +1,13 @@
-import { AlertTriangle, Check, Copy, Eye, EyeOff, Loader2, RefreshCw } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Loader2,
+  RefreshCw,
+} from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   getIntegrationBalance,
@@ -149,6 +158,8 @@ export function buildMcpSetupPrompt(port: number): string {
     "Se preferir, salve esses arquivos localmente na sua pasta de skills. O aplicativo desktop Oficina precisa permanecer aberto com o servidor MCP ativado (e com o modo somente leitura desmarcado caso precise criar ou editar registros).",
   ].join("\n");
 }
+
+const PLATE_LOOKUP_URL = "https://simplesapi.com.br/consulta-placa";
 
 const SETTINGS_TABS = [
   { id: "workshop", label: "Oficina" },
@@ -700,6 +711,7 @@ export function WorkshopSettingsModal({
       dismissible={!saving}
       title="Configurações"
       size="lg"
+      panelClassName="h-[min(40rem,calc(100dvh-2rem))]"
       footer={
         <>
           <Button variant="secondary" onClick={handleRequestClose} disabled={saving}>
@@ -910,6 +922,16 @@ export function WorkshopSettingsModal({
                 Salva localmente na configuração do aplicativo para autopreencher dados do veículo
                 ao informar a placa.
               </p>
+              <a
+                href={PLATE_LOOKUP_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-cuelume-open=""
+                className="mt-2 inline-flex items-center gap-1.5 rounded text-xs font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-800 focus-visible:outline-2 focus-visible:outline-blue-500"
+              >
+                Acessar Simples API
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
             </div>
             {simplesApiKey.trim().length > 0 ? (
               <Button
