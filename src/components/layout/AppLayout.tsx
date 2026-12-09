@@ -78,7 +78,7 @@ export function AppLayout({
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-blue-600 focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-white focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-blue-600 focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-[#fff] focus:shadow-lg"
       >
         Pular para o conteúdo principal
       </a>
@@ -102,10 +102,10 @@ export function AppLayout({
         mobileMenuButtonRef={mobileMenuButtonRef}
       />
 
-      <div className="flex min-h-screen flex-col md:pl-64">
+      <div className="app-surface flex min-h-screen flex-col bg-slate-50 text-slate-900 md:pl-64">
         <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 md:hidden">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-[#fff]">
               <Wrench className="h-4 w-4" aria-hidden="true" />
             </div>
             <div className="min-w-0">
@@ -122,6 +122,7 @@ export function AppLayout({
             ref={mobileMenuButtonRef}
             type="button"
             aria-label="Abrir menu"
+            data-cuelume-open=""
             aria-expanded={mobileOpen}
             aria-controls="mobile-nav-drawer"
             onClick={() => setMobileOpen(true)}

@@ -501,6 +501,7 @@ describe("WorkshopSettingsModal integration key and balance", () => {
       </ToastProvider>,
     );
 
+    await user.click(screen.getByRole("tab", { name: "Consulta de placas" }));
     const apiKeyInput = await screen.findByDisplayValue("sk_live_initial_123");
     expect(apiKeyInput).toHaveAttribute("type", "password");
     expect(await screen.findByText("R$ 10,00")).toBeInTheDocument();

@@ -224,7 +224,7 @@ describe("App navigation, screens, settings sharing, and print root", () => {
     const { container } = render(<App />);
 
     // Open WorkshopSettingsModal from sidebar
-    await user.click(screen.getByRole("button", { name: /Configurações da Mecânica/i }));
+    await user.click(screen.getByRole("button", { name: /Configurações/i }));
     const legalInput = screen.getByLabelText("Razão Social *");
     await user.clear(legalInput);
     await user.type(legalInput, "Mecânica Nova Era Ltda");

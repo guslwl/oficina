@@ -79,6 +79,7 @@ function KpiCardButton({ card, compact = false }: { card: KpiCardConfig; compact
     <button
       type="button"
       onClick={card.onClick}
+      data-cuelume-navigate=""
       className={`group flex w-full flex-col justify-between rounded-xl border border-slate-200 bg-white text-left shadow-2xs transition hover:border-blue-300 hover:shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 cursor-pointer ${
         compact ? "p-3.5" : "p-4"
       }`}
@@ -538,12 +539,13 @@ export function DashboardPage({ onNavigate, refreshVersion }: DashboardPageProps
                               variant="ghost"
                               size="sm"
                               title={`Abrir ordem de serviço #${order.id}`}
+                              aria-label={`Abrir ordem de serviço #${order.id}`}
+                              icon={<ArrowUpRight className="h-3.5 w-3.5" />}
+                              data-cuelume-tap="navigate"
                               onClick={() =>
                                 onNavigate("service_orders", { openOrderId: order.id })
                               }
-                            >
-                              Abrir
-                            </Button>
+                            />
                           </td>
                         </tr>
                       );

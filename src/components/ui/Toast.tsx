@@ -1,3 +1,4 @@
+import { play } from "cuelume";
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 import {
   createContext,
@@ -114,6 +115,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       onAction,
       durationMs = DEFAULT_DURATION_MS,
     }: ToastMessage) => {
+      if (variant !== "info") play(variant, { emphasis: "subtle" });
       nextToastSequence += 1;
       const id = `toast-${nextToastSequence}`;
 
@@ -154,7 +156,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         aria-live="polite"
         aria-atomic="false"
-        className="pointer-events-none fixed bottom-4 right-4 z-[120] flex max-w-sm flex-col gap-2 no-print print:hidden"
+        className="app-surface pointer-events-none fixed bottom-4 right-4 z-[120] flex max-w-sm flex-col gap-2 no-print print:hidden"
       >
         {toasts.map((toast) => {
           const { containerClass, iconClass, Icon } = VARIANT_CONFIG[toast.variant];

@@ -13,11 +13,11 @@ export interface ButtonProps extends ComponentPropsWithRef<"button"> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "bg-blue-600 text-white hover:bg-blue-700 active:bg-blue-800 border-transparent shadow-xs focus-visible:ring-blue-500",
+    "accent-fill bg-blue-600 text-[#fff] hover:bg-blue-700 active:bg-blue-800 border-transparent shadow-xs focus-visible:ring-blue-500",
   secondary:
     "bg-white text-slate-700 hover:bg-slate-50 active:bg-slate-100 border-slate-300 shadow-xs focus-visible:ring-blue-500",
   danger:
-    "bg-red-600 text-white hover:bg-red-700 active:bg-red-800 border-transparent shadow-xs focus-visible:ring-red-500",
+    "accent-fill bg-red-600 text-[#fff] hover:bg-red-700 active:bg-red-800 border-transparent shadow-xs focus-visible:ring-red-500",
   ghost:
     "bg-transparent text-slate-700 hover:bg-slate-100 active:bg-slate-200 border-transparent focus-visible:ring-blue-500",
 };
@@ -43,6 +43,8 @@ export function Button({
 
   return (
     <button
+      data-cuelume-tap=""
+      data-cuelume-emphasis={variant === "primary" ? "normal" : "subtle"}
       type={type}
       disabled={isDisabled}
       aria-busy={loading || undefined}

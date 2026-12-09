@@ -43,6 +43,7 @@ describe("WorkshopSettingsModal Portal Externo (Celular) section", () => {
   });
 
   it("displays Parado, Em execução, and Erro statuses with local URL and Cloudflare Tunnel guide", async () => {
+    const user = userEvent.setup();
     const portalStates: PortalServerStatus[] = [
       {
         enabled: false,
@@ -88,7 +89,8 @@ describe("WorkshopSettingsModal Portal Externo (Celular) section", () => {
       </ToastProvider>,
     );
 
-    expect(await screen.findByText("Portal Externo (Celular)")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Portal externo" }));
+    expect(await screen.findByText("Portal Externo (Celular)")).toBeVisible();
     expect(screen.getByText("Parado")).toBeInTheDocument();
     expect(screen.getByText("URL local: http://127.0.0.1:47822")).toBeInTheDocument();
     expect(screen.getByText(/1\. Quick Tunnel no Windows/i)).toBeInTheDocument();
@@ -115,7 +117,8 @@ describe("WorkshopSettingsModal Portal Externo (Celular) section", () => {
         />
       </ToastProvider>,
     );
-    expect(await screen.findByText("Em execução")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Portal externo" }));
+    expect(await screen.findByText("Em execução")).toBeVisible();
     expect(screen.getByText(/Senha configurada\./i)).toBeInTheDocument();
     runningRender.unmount();
 
@@ -136,7 +139,8 @@ describe("WorkshopSettingsModal Portal Externo (Celular) section", () => {
         />
       </ToastProvider>,
     );
-    expect(await screen.findByText("Erro")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Portal externo" }));
+    expect(await screen.findByText("Erro")).toBeVisible();
     expect(screen.getByText("Porta 47822 já está em uso.")).toBeInTheDocument();
   });
 
@@ -173,6 +177,7 @@ describe("WorkshopSettingsModal Portal Externo (Celular) section", () => {
       </ToastProvider>,
     );
 
+    await user.click(screen.getByRole("tab", { name: "Portal externo" }));
     const portalPortInput = await screen.findByLabelText("Porta do portal");
     expect(portalPortInput).toHaveValue(47822);
 
@@ -271,7 +276,8 @@ describe("WorkshopSettingsModal Portal Externo (Celular) section", () => {
       </ToastProvider>,
     );
 
-    expect(await screen.findByText("Portal Externo (Celular)")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Portal externo" }));
+    expect(await screen.findByText("Portal Externo (Celular)")).toBeVisible();
     await user.click(screen.getByLabelText(/Ativar servidor do portal externo/i));
 
     const portalPortInput = screen.getByLabelText("Porta do portal");
@@ -342,6 +348,7 @@ describe("WorkshopSettingsModal Portal Externo (Celular) section", () => {
       </ToastProvider>,
     );
 
+    await user.click(screen.getByRole("tab", { name: "Integração IA" }));
     const mcpPortInput = await screen.findByLabelText("Porta local");
     const portalPortInput = screen.getByLabelText("Porta do portal");
     const portalPasswordInput = screen.getByLabelText("Senha / PIN de acesso");
@@ -356,6 +363,7 @@ describe("WorkshopSettingsModal Portal Externo (Celular) section", () => {
 
     // 2. Portal port error routes to portalPort field
     mode = "portal_port_err";
+    await user.click(screen.getByRole("tab", { name: "Portal externo" }));
     await user.clear(portalPortInput);
     await user.type(portalPortInput, "47831");
     await user.click(screen.getByRole("button", { name: "Salvar Configurações" }));
@@ -422,7 +430,8 @@ describe("WorkshopSettingsModal Portal Externo (Celular) section", () => {
       </ToastProvider>,
     );
 
-    expect(await screen.findByText("Em execução")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Portal externo" }));
+    expect(await screen.findByText("Em execução")).toBeVisible();
     await user.click(screen.getByLabelText(/Ativar servidor do portal externo/i));
     await user.click(screen.getByRole("button", { name: "Salvar Configurações" }));
 

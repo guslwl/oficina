@@ -610,7 +610,7 @@ function createStatefulMockIPC() {
 }
 
 describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
-  it("loads Painel KPIs and updates Configurações da Mecânica", async () => {
+  it("loads Painel KPIs and updates Configurações", async () => {
     const user = userEvent.setup();
     createStatefulMockIPC();
 
@@ -621,9 +621,9 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     expect(screen.getByText("#10")).toBeInTheDocument();
     expect(screen.getByText("Mariana Costa")).toBeInTheDocument();
 
-    // 2. Update Configurações da Mecânica and verify sidebar updates
-    await user.click(screen.getByRole("button", { name: /Configurações da Mecânica/i }));
-    const settingsDialog = screen.getByRole("dialog", { name: /Configurações da Mecânica/i });
+    // 2. Update Configurações and verify sidebar updates
+    await user.click(screen.getByRole("button", { name: /Configurações/i }));
+    const settingsDialog = screen.getByRole("dialog", { name: /Configurações/i });
     const legalInput = within(settingsDialog).getByLabelText("Razão Social *");
     const tradeInput = within(settingsDialog).getByLabelText("Nome Fantasia");
     const cnpjInput = within(settingsDialog).getByLabelText("CNPJ");
@@ -1187,7 +1187,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
 
     // Navigates to Ordens de Serviço already filtered by status="open"
     expect(await screen.findByRole("heading", { name: "Ordens de Serviço" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Filtrar por status")).toHaveValue("open");
+    expect(screen.getByRole("button", { name: "Abertas", pressed: true })).toBeVisible();
 
     // Go back to Painel and open OS #10 directly from recent orders
     const nav = screen.getByRole("navigation", { name: /Navegação principal/i });

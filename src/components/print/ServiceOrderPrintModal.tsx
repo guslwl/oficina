@@ -289,7 +289,7 @@ export function ServiceOrderPrintModal({
                     key={option.id}
                     className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-semibold transition focus-within:ring-2 focus-within:ring-slate-900 focus-within:ring-offset-1 ${
                       isSelected
-                        ? "bg-slate-900 text-white shadow-xs"
+                        ? "bg-blue-600 text-[#fff] shadow-xs"
                         : "bg-transparent text-slate-700 hover:bg-white hover:text-slate-900"
                     }`}
                   >
@@ -313,7 +313,7 @@ export function ServiceOrderPrintModal({
 
       {detail ? (
         <div className="rounded-lg bg-slate-200/80 p-3 sm:p-6">
-          <div className="mx-auto w-[210mm] max-w-full shadow-md">
+          <div className="print-colors mx-auto w-[210mm] max-w-full shadow-md">
             <ServiceOrderPrintView
               detail={detail}
               workshop={workshop}

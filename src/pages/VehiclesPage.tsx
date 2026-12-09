@@ -568,18 +568,18 @@ export function VehiclesPage({
     if (isArchived) {
       return (
         <Button
+          data-cuelume-tap="open"
           variant="ghost"
           size="sm"
           icon={<ArchiveRestore className="h-3.5 w-3.5 text-emerald-700" />}
+          title="Desarquivar"
           aria-label={`Desarquivar veículo ${displayPlate}`}
           onClick={() => {
             setUnarchiveError(null);
             setUnarchiveTarget(vehicle);
           }}
           className="text-emerald-700 hover:bg-emerald-50"
-        >
-          Desarquivar
-        </Button>
+        />
       );
     }
 
@@ -587,41 +587,41 @@ export function VehiclesPage({
       <>
         {onNavigate ? (
           <Button
+            data-cuelume-tap="navigate"
             variant="ghost"
             size="sm"
             icon={<ClipboardList className="h-3.5 w-3.5" />}
+            title="Ver OS"
             aria-label={`Ver OS de ${displayPlate}`}
             onClick={() =>
               onNavigate("service_orders", {
                 search: displayPlate,
               })
             }
-          >
-            Ver OS
-          </Button>
+          />
         ) : null}
         <Button
+          data-cuelume-tap="open"
           variant="ghost"
           size="sm"
           icon={<Pencil className="h-3.5 w-3.5" />}
+          title="Editar"
           aria-label={`Editar veículo ${displayPlate}`}
           onClick={() => openEditModal(vehicle)}
-        >
-          Editar
-        </Button>
+        />
         <Button
+          data-cuelume-tap="open"
           variant="ghost"
           size="sm"
           icon={<Archive className="h-3.5 w-3.5" />}
+          title="Arquivar"
           aria-label={`Arquivar veículo ${displayPlate}`}
           onClick={() => {
             setArchiveError(null);
             setArchiveTarget(vehicle);
           }}
           className="text-slate-600 hover:bg-red-50 hover:text-red-700"
-        >
-          Arquivar
-        </Button>
+        />
       </>
     );
   }
@@ -665,23 +665,10 @@ export function VehiclesPage({
           ) : null}
         </div>
 
-        <select
-          aria-label="Filtrar por cliente"
-          value={clientIdFilter}
-          onChange={(e) => setClientIdFilter(e.target.value)}
-          className="max-w-xs rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"
-        >
-          <option value="">Todos os clientes</option>
-          {clients.map((client) => (
-            <option key={client.id} value={String(client.id)}>
-              {client.name}
-            </option>
-          ))}
-        </select>
-
         <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 select-none hover:bg-slate-50">
           <input
             type="checkbox"
+            data-cuelume-toggle=""
             checked={showArchived}
             onChange={(e) => setShowArchived(e.target.checked)}
             className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
@@ -691,9 +678,9 @@ export function VehiclesPage({
 
         {clientIdFilter ? (
           <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs text-blue-800">
-            {selectedFilterClient ? (
-              <span className="font-medium">Cliente: {selectedFilterClient.name}</span>
-            ) : null}
+            <span className="font-medium">
+              Cliente: {selectedFilterClient?.name ?? `#${clientIdFilter}`}
+            </span>
             <button
               type="button"
               onClick={() => setClientIdFilter("")}
