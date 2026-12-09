@@ -7,6 +7,8 @@ pub mod models;
 pub mod portal;
 pub mod simples_api;
 
+#[cfg(desktop)]
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
@@ -16,6 +18,54 @@ use crate::error::{AppError, AppResult};
 use crate::mcp::server::McpServerState;
 use crate::models::mcp::DataChangedEvent;
 use crate::portal::server::PortalServerState;
+
+#[cfg(desktop)]
+fn associated_path(cwd: &Path, argument: &Path) -> Option<PathBuf> {
+    config::is_oficina_file(argument).then(|| cwd.join(argument))
+}
+
+#[cfg(all(test, desktop))]
+#[test]
+fn resolves_relative_associated_file_from_launch_directory() {
+    let launch_dir = std::env::temp_dir();
+    let file = Path::new("Filial São Paulo.OFICINA");
+    assert_eq!(
+        associated_path(&launch_dir, file),
+        Some(launch_dir.join(file))
+    );
+    assert_eq!(associated_path(&launch_dir, Path::new("oficina.db")), None);
+}
+
+#[cfg(desktop)]
+fn handle_file_activation(app: &tauri::AppHandle, path: Option<&Path>) {
+    if let (Some(path), Some(config), Some(db)) = (
+        path,
+        app.try_state::<config::DatabaseConfigState>(),
+        app.try_state::<DbState>(),
+    ) && let Ok(status) = config.open_associated_database(&db, path)
+    {
+        let _ = app.emit("oficina:database-opened", status);
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn handle_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
+    if let tauri::RunEvent::Opened { urls } = event
+        && let Some(path) = urls
+            .iter()
+            .filter_map(|url| url.to_file_path().ok())
+            .find(|path| config::is_oficina_file(path))
+    {
+        handle_file_activation(app, Some(&path));
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn handle_run_event(_: &tauri::AppHandle, _: tauri::RunEvent) {}
 
 #[derive(Clone)]
 pub struct DbState(Arc<Mutex<Connection>>);
@@ -41,7 +91,16 @@ impl DbState {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[allow(clippy::expect_used)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        let path = args
+            .get(1)
+            .and_then(|arg| associated_path(Path::new(&cwd), Path::new(arg)));
+        handle_file_activation(app, path.as_deref());
+    }));
+
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -49,6 +108,13 @@ pub fn run() {
             let (config_state, conn) = config::DatabaseConfigState::init_from_data_dir(&data_dir)?;
             let lookup_state = simples_api::PlateLookupState::init_from_data_dir(&data_dir)?;
             let db_state = DbState::new(conn);
+
+            #[cfg(desktop)]
+            if let (Ok(cwd), Some(argument)) = (std::env::current_dir(), std::env::args_os().nth(1))
+                && let Some(path) = associated_path(&cwd, Path::new(&argument))
+            {
+                config_state.open_associated_database(&db_state, &path)?;
+            }
 
             let app_handle = app.handle().clone();
             let notifier = Arc::new(move |event: DataChangedEvent| {
@@ -119,6 +185,7 @@ pub fn run() {
             commands::service_orders::search_service_history,
             commands::dashboard::get_dashboard_summary,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(handle_run_event);
 }
