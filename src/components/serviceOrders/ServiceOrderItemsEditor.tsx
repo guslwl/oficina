@@ -86,6 +86,7 @@ function PartRowEditor({
           id={descriptionId}
           ref={(el) => registerInputRef(part.localKey, el)}
           type="text"
+          autoComplete="off"
           spellCheck
           value={part.description}
           disabled={disabled}
@@ -111,6 +112,7 @@ function PartRowEditor({
           <input
             id={`part-qty-${part.localKey}`}
             type="number"
+            autoComplete="off"
             min={1}
             value={part.quantity}
             disabled={disabled}

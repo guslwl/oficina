@@ -174,6 +174,7 @@ export function OrderListView({ workshop, onSelectOrder, onLogout }: OrderListVi
             />
             <input
               type="search"
+              autoComplete="off"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar placa, cliente, descrição ou #OS..."

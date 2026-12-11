@@ -553,6 +553,7 @@ export function ClientsPage({
           />
           <input
             type="search"
+            autoComplete="off"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar por nome, telefone, CPF/CNPJ ou e-mail..."
@@ -875,6 +876,7 @@ export function ClientsPage({
             <textarea
               id="client-notes"
               rows={3}
+              autoComplete="off"
               spellCheck
               value={form.notes}
               onChange={(e) => updateFormField("notes", e.target.value)}

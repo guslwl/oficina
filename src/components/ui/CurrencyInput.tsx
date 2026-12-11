@@ -61,6 +61,7 @@ export function CurrencyInput({
     return (
       <input
         type="text"
+        autoComplete="off"
         inputMode="decimal"
         value={value}
         aria-invalid={error ? true : undefined}

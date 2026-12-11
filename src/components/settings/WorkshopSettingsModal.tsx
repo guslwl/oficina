@@ -843,7 +843,6 @@ export function WorkshopSettingsModal({
                 onChange={(e) => changeLegalName(e.target.value)}
                 onApplyCapitalization={changeLegalName}
                 placeholder="Ex.: Auto Mecânica Silva Ltda"
-                autoComplete="organization"
                 error={fieldErrors.legalName}
                 disabled={saving}
                 required
@@ -856,7 +855,6 @@ export function WorkshopSettingsModal({
               onChange={(e) => changeTradeName(e.target.value)}
               onApplyCapitalization={changeTradeName}
               placeholder="Ex.: Oficina do Silva"
-              autoComplete="organization"
               error={fieldErrors.tradeName}
               disabled={saving}
             />
@@ -871,7 +869,6 @@ export function WorkshopSettingsModal({
               onBlur={() => setCnpj((prev) => formatCpfCnpj(prev))}
               placeholder="00.000.000/0001-00"
               inputMode="numeric"
-              autoComplete="off"
               error={fieldErrors.cnpj}
               disabled={saving}
             />
@@ -886,7 +883,6 @@ export function WorkshopSettingsModal({
                   clearFieldError("address");
                 }}
                 placeholder="Rua, número, bairro, cidade - UF"
-                autoComplete="street-address"
                 error={fieldErrors.address}
                 disabled={saving}
               />
@@ -903,7 +899,6 @@ export function WorkshopSettingsModal({
               onBlur={() => setPhone((prev) => formatPhone(prev))}
               placeholder="(11) 99999-9999"
               inputMode="tel"
-              autoComplete="tel"
               error={fieldErrors.phone}
               disabled={saving}
             />
@@ -918,7 +913,6 @@ export function WorkshopSettingsModal({
               }}
               placeholder="contato@oficina.com.br"
               inputMode="email"
-              autoComplete="email"
               error={fieldErrors.email}
               disabled={saving}
             />

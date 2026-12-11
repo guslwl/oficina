@@ -630,6 +630,9 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const addressInput = within(settingsDialog).getByLabelText("Endereço");
     const phoneInput = within(settingsDialog).getByLabelText("Telefone");
     const emailInput = within(settingsDialog).getByLabelText("E-mail");
+    for (const field of [legalInput, tradeInput, cnpjInput, addressInput, phoneInput, emailInput]) {
+      expect(field).toHaveAttribute("autocomplete", "off");
+    }
 
     await user.clear(legalInput);
     await user.type(legalInput, "Auto Mecânica Horizonte Ltda");
@@ -763,6 +766,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     await user.click(within(createOsDialog).getByLabelText("Veículo *"));
     await user.click(within(createOsDialog).getByRole("option", { name: /ABC1D23/i }));
     const descriptionInput = within(createOsDialog).getByLabelText("Descrição / Solicitação *");
+    expect(descriptionInput).toHaveAttribute("autocomplete", "off");
     expect(descriptionInput).toHaveAttribute("spellcheck", "true");
     await user.type(descriptionInput, "troca de freios: lado esquerdo");
     const diagnosisInput = within(createOsDialog).getByLabelText("Diagnóstico inicial");
@@ -790,6 +794,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
       within(createOsDialog).getByRole("button", { name: /Adicionar peça ao serviço 1/i }),
     );
     const partDescriptionInput = within(createOsDialog).getByLabelText("Peça");
+    expect(partDescriptionInput).toHaveAttribute("autocomplete", "off");
     expect(partDescriptionInput).toHaveAttribute("spellcheck", "true");
     await user.type(partDescriptionInput, "jogo de pastilhas com sensor");
     const partQtyInput = within(createOsDialog).getByLabelText("Qtd");
@@ -797,6 +802,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     await user.type(partQtyInput, "2");
     expect(partDescriptionInput).toHaveValue("Jogo de Pastilhas com Sensor");
     const partUnitInput = within(createOsDialog).getByLabelText("Unit. (R$)");
+    expect(partUnitInput).toHaveAttribute("autocomplete", "off");
     await user.clear(partUnitInput);
     await user.type(partUnitInput, "75,00");
 
@@ -805,6 +811,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     await user.clear(osDiscountInput);
     await user.type(osDiscountInput, "10,00");
     const footerInput = within(createOsDialog).getByLabelText(/Observações de rodapé/i);
+    expect(footerInput).toHaveAttribute("autocomplete", "off");
     expect(footerInput).toHaveAttribute("spellcheck", "true");
     await user.type(footerInput, "Garantia de 90 dias para serviços.");
 
@@ -1417,6 +1424,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     );
 
     const serviceInput = within(dialog).getByLabelText("Serviço");
+    expect(serviceInput).toHaveAttribute("autocomplete", "off");
     await user.type(serviceInput, "Troca de óleo");
 
     const suggestion = await within(dialog).findByRole("option", {

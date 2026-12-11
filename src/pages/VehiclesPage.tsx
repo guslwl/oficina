@@ -646,6 +646,7 @@ export function VehiclesPage({
           />
           <input
             type="search"
+            autoComplete="off"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar por placa, marca, modelo ou cliente..."
@@ -1057,6 +1058,7 @@ export function VehiclesPage({
             <textarea
               id="vehicle-notes"
               rows={2}
+              autoComplete="off"
               spellCheck
               value={form.notes}
               disabled={saving}

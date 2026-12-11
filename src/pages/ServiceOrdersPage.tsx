@@ -1140,6 +1140,7 @@ export function ServiceOrdersPage({
             />
             <input
               type="search"
+              autoComplete="off"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar por placa, cliente ou descrição..."
@@ -1555,6 +1556,7 @@ export function ServiceOrdersPage({
             <textarea
               id="create-os-footer"
               rows={2}
+              autoComplete="off"
               spellCheck
               value={createForm.footerNotes}
               disabled={creating}
@@ -1864,6 +1866,7 @@ export function ServiceOrdersPage({
                 <textarea
                   id="edit-os-footer"
                   rows={2}
+                  autoComplete="off"
                   spellCheck
                   value={editForm.footerNotes}
                   disabled={savingEdit}
