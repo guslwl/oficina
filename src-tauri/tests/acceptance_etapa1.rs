@@ -1,4 +1,3 @@
-use oficina_lib::DbState;
 use oficina_lib::commands::clients::{
     archive_client_db, create_client_db, get_client_db, list_clients_db, update_client_db,
 };
@@ -16,8 +15,8 @@ use oficina_lib::db::{open_db, open_in_memory_db, run_migrations};
 use oficina_lib::models::client::ClientInput;
 use oficina_lib::models::dashboard::DashboardSummary;
 use oficina_lib::models::service_order::{
-    CreateServiceOrderInput, ServiceOrderDetail, ServiceOrderItemInput, ServiceOrderItemKind,
-    ServiceOrderStatus, UpdateServiceOrderInput,
+    CreateServiceOrderInput, ServiceOrderDetail, ServiceOrderItemDetails, ServiceOrderItemInput,
+    ServiceOrderItemKind, ServiceOrderStatus, UpdateServiceOrderInput,
 };
 use oficina_lib::models::settings::UpdateWorkshopSettingsInput;
 use oficina_lib::models::vehicle::VehicleInput;
@@ -166,6 +165,7 @@ fn verify_order_items_and_status_transitions(
             discount_cents: Some(0),
             parent_item_id: None,
             parent_item_index: None,
+            details: ServiceOrderItemDetails::default(),
         },
     )?;
     assert_eq!(after_add.items.len(), 3);
@@ -183,6 +183,7 @@ fn verify_order_items_and_status_transitions(
             discount_cents: Some(1_000),
             parent_item_id: None,
             parent_item_index: None,
+            details: ServiceOrderItemDetails::default(),
         },
     )?;
     assert_eq!(after_item_update.totals.total_cents, 55_500);
@@ -228,7 +229,7 @@ fn end_to_end_workshop_workflow_in_memory_and_json_roundtrips() -> TestResult {
     let mut conn = open_in_memory_db()?;
 
     let user_version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    assert_eq!(user_version, 2);
+    assert_eq!(user_version, 3);
 
     let fk_enabled: i64 = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
     assert_eq!(fk_enabled, 1);
@@ -254,6 +255,7 @@ fn end_to_end_workshop_workflow_in_memory_and_json_roundtrips() -> TestResult {
                     discount_cents: Some(1_000),
                     parent_item_id: None,
                     parent_item_index: None,
+                    details: ServiceOrderItemDetails::default(),
                 },
                 ServiceOrderItemInput {
                     kind: ServiceOrderItemKind::Part,
@@ -263,6 +265,7 @@ fn end_to_end_workshop_workflow_in_memory_and_json_roundtrips() -> TestResult {
                     discount_cents: Some(500),
                     parent_item_id: None,
                     parent_item_index: None,
+                    details: ServiceOrderItemDetails::default(),
                 },
             ],
         },
@@ -349,6 +352,7 @@ fn plate_uniqueness_and_soft_delete_archival_guards() -> TestResult {
                 discount_cents: Some(0),
                 parent_item_id: None,
                 parent_item_index: None,
+                details: ServiceOrderItemDetails::default(),
             }],
         },
     )?;
@@ -410,9 +414,7 @@ fn plate_uniqueness_and_soft_delete_archival_guards() -> TestResult {
     )?;
     assert!(archived_at.is_some());
 
-    let state = DbState::new(conn);
-    let guard = state.conn()?;
-    let summary = get_dashboard_summary_db(&guard)?;
+    let summary = get_dashboard_summary_db(&conn)?;
     assert_eq!(summary.active_clients_count, 0);
     assert_eq!(summary.active_vehicles_count, 0);
     assert_eq!(summary.open_count, 0);
@@ -487,6 +489,7 @@ fn file_backed_wal_persistence_and_cascade_delete() -> TestResult {
                     discount_cents: Some(0),
                     parent_item_id: None,
                     parent_item_index: None,
+                    details: ServiceOrderItemDetails::default(),
                 }],
             },
         )?;

@@ -333,7 +333,8 @@ mod tests {
     use crate::db::open_in_memory_db;
     use crate::models::client::ClientInput;
     use crate::models::service_order::{
-        CreateServiceOrderInput, ServiceOrderItemInput, ServiceOrderItemKind,
+        CreateServiceOrderInput, ServiceOrderItemDetails, ServiceOrderItemInput,
+        ServiceOrderItemKind,
     };
     use crate::models::settings::UpdateWorkshopSettingsInput;
     use crate::models::vehicle::VehicleInput;
@@ -401,6 +402,7 @@ mod tests {
                         discount_cents: None,
                         parent_item_id: None,
                         parent_item_index: None,
+                        details: ServiceOrderItemDetails::default(),
                     }],
                 },
             )?;

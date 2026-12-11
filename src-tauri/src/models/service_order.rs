@@ -78,6 +78,106 @@ impl FromStr for ServiceOrderItemKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceSide {
+    Right,
+    Left,
+    Both,
+}
+
+impl ServiceSide {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Right => "right",
+            Self::Left => "left",
+            Self::Both => "both",
+        }
+    }
+}
+
+impl FromStr for ServiceSide {
+    type Err = AppError;
+
+    fn from_str(value: &str) -> AppResult<Self> {
+        match value {
+            "right" => Ok(Self::Right),
+            "left" => Ok(Self::Left),
+            "both" => Ok(Self::Both),
+            _ => Err(AppError::validation("side", "Lado do serviço inválido.")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ServicePosition {
+    Front,
+    Rear,
+}
+
+impl ServicePosition {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Front => "front",
+            Self::Rear => "rear",
+        }
+    }
+}
+
+impl FromStr for ServicePosition {
+    type Err = AppError;
+
+    fn from_str(value: &str) -> AppResult<Self> {
+        match value {
+            "front" => Ok(Self::Front),
+            "rear" => Ok(Self::Rear),
+            _ => Err(AppError::validation(
+                "position",
+                "Posição do serviço inválida.",
+            )),
+        }
+    }
+}
+
+#[derive(
+    Debug, Default, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq,
+)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ServiceOrderItemDetails {
+    /// Lado opcional do serviço: right (direito), left (esquerdo) ou both (ambos).
+    pub side: Option<ServiceSide>,
+    /// Posição opcional do serviço: front (dianteiro) ou rear (traseiro).
+    pub position: Option<ServicePosition>,
+    /// Peça fornecida pelo cliente. Pode ser usada junto com isUsed.
+    pub customer_supplied: bool,
+    /// Peça usada. Pode ser usada junto com customerSupplied.
+    pub is_used: bool,
+}
+
+impl ServiceOrderItemDetails {
+    fn validate_for(self, kind: ServiceOrderItemKind) -> AppResult<()> {
+        let invalid_field = match kind {
+            ServiceOrderItemKind::Part if self.side.is_some() => Some(("side", "serviços")),
+            ServiceOrderItemKind::Part if self.position.is_some() => Some(("position", "serviços")),
+            ServiceOrderItemKind::Service if self.customer_supplied => {
+                Some(("customerSupplied", "peças"))
+            }
+            ServiceOrderItemKind::Service if self.is_used => Some(("isUsed", "peças")),
+            _ => None,
+        };
+        if let Some((field, item_kind)) = invalid_field {
+            return Err(AppError::validation(
+                field,
+                format!("O campo {field} só se aplica a {item_kind}."),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceOrder {
@@ -107,6 +207,8 @@ pub struct ServiceOrderItem {
     pub quantity: i64,
     pub unit_price_cents: i64,
     pub discount_cents: i64,
+    #[serde(flatten)]
+    pub details: ServiceOrderItemDetails,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -121,6 +223,8 @@ pub struct ServiceOrderItemInput {
     pub parent_item_id: Option<i64>,
     #[serde(default)]
     pub parent_item_index: Option<usize>,
+    #[serde(flatten)]
+    pub details: ServiceOrderItemDetails,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,10 +236,12 @@ pub struct ValidatedServiceOrderItemInput {
     pub discount_cents: i64,
     pub parent_item_id: Option<i64>,
     pub parent_item_index: Option<usize>,
+    pub details: ServiceOrderItemDetails,
 }
 
 impl ServiceOrderItemInput {
     pub fn validate_and_normalize(self) -> AppResult<ValidatedServiceOrderItemInput> {
+        self.details.validate_for(self.kind)?;
         if self.kind == ServiceOrderItemKind::Service
             && (self.parent_item_id.is_some() || self.parent_item_index.is_some())
         {
@@ -207,6 +313,7 @@ impl ServiceOrderItemInput {
             discount_cents,
             parent_item_id: self.parent_item_id,
             parent_item_index: self.parent_item_index,
+            details: self.details,
         })
     }
 }
@@ -561,6 +668,7 @@ mod tests {
             quantity,
             unit_price_cents,
             discount_cents,
+            details: ServiceOrderItemDetails::default(),
         }
     }
 
@@ -623,6 +731,7 @@ mod tests {
             discount_cents: None,
             parent_item_id: None,
             parent_item_index: None,
+            details: ServiceOrderItemDetails::default(),
         };
         assert!(neg_qty.validate_and_normalize().is_err());
 
@@ -634,6 +743,7 @@ mod tests {
             discount_cents: None,
             parent_item_id: None,
             parent_item_index: None,
+            details: ServiceOrderItemDetails::default(),
         };
         assert!(neg_price.validate_and_normalize().is_err());
 
@@ -645,6 +755,7 @@ mod tests {
             discount_cents: Some(2_001),
             parent_item_id: None,
             parent_item_index: None,
+            details: ServiceOrderItemDetails::default(),
         };
         assert!(excess_discount.validate_and_normalize().is_err());
     }

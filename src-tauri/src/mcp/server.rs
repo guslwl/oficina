@@ -358,6 +358,76 @@ mod tests {
         Ok(serde_json::from_str(text)?)
     }
 
+    fn assert_optional_item_details_in_schema(tools: &[Value]) -> TestResult {
+        for tool_name in ["add_service_order_item", "update_service_order_item"] {
+            let tool = tools
+                .iter()
+                .find(|tool| tool["name"] == tool_name)
+                .ok_or("missing item tool")?;
+            let schema = &tool["inputSchema"];
+            for field in ["side", "position", "customerSupplied", "isUsed"] {
+                assert!(schema["properties"].get(field).is_some());
+                assert!(
+                    !schema["required"]
+                        .as_array()
+                        .is_some_and(|required| { required.iter().any(|value| value == field) })
+                );
+            }
+        }
+        Ok(())
+    }
+
+    async fn assert_service_order_item_details(
+        client: &reqwest::Client,
+        base_url: &str,
+        order_id: i64,
+    ) -> TestResult {
+        let details_res = call_mcp_tool(
+            client,
+            base_url,
+            8,
+            "get_service_order_detail",
+            json!({ "id": order_id }),
+        )
+        .await?;
+        let details = parse_tool_json(&details_res, false)?;
+        assert_eq!(details["items"][0]["side"], "both");
+        assert_eq!(details["items"][0]["position"], "front");
+        let part = &details["items"][1];
+        assert_eq!(part["customerSupplied"], true);
+        assert_eq!(part["isUsed"], true);
+
+        let updated_res = call_mcp_tool(
+            client,
+            base_url,
+            9,
+            "update_service_order_item",
+            json!({
+                "itemId": part["id"],
+                "kind": "part",
+                "description": part["description"],
+                "quantity": part["quantity"],
+                "unitPriceCents": part["unitPriceCents"],
+                "customerSupplied": true,
+                "isUsed": false
+            }),
+        )
+        .await?;
+        let updated = parse_tool_json(&updated_res, false)?;
+        assert_eq!(updated["items"][1]["customerSupplied"], true);
+        assert_eq!(updated["items"][1]["isUsed"], false);
+        Ok(())
+    }
+
+    async fn assert_mcp_dashboard_counts(client: &reqwest::Client, base_url: &str) -> TestResult {
+        let summary_res =
+            call_mcp_tool(client, base_url, 7, "get_dashboard_summary", json!({})).await?;
+        let summary = parse_tool_json(&summary_res, false)?;
+        assert_eq!(summary["inProgressCount"], 1);
+        assert_eq!(summary["activeClientsCount"], 1);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn mcp_http_protocol_origin_and_read_only_enforcement() -> TestResult {
         let (_dir, ctx, _events) = setup_test_context(true)?;
@@ -464,6 +534,7 @@ mod tests {
                 .iter()
                 .any(|t| t["name"] == "update_workshop_settings" || t["name"] == "switch_database")
         );
+        assert_optional_item_details_in_schema(writable_list)?;
 
         let _ = shutdown_tx.send(());
         let _ = handle.await;
@@ -515,7 +586,8 @@ mod tests {
                 "vehicleId": vehicle_id,
                 "description": "Revisão completa",
                 "items": [
-                    { "kind": "service", "description": "Troca de óleo", "quantity": 1, "unitPriceCents": 18000 }
+                    { "kind": "service", "description": "Troca dos amortecedores", "quantity": 1,
+                      "unitPriceCents": 18000, "side": "both", "position": "front" }
                 ]
             }),
         )
@@ -532,9 +604,11 @@ mod tests {
             json!({
                 "serviceOrderId": order_id,
                 "kind": "part",
-                "description": "Filtro de óleo",
+                "description": "Amortecedor dianteiro",
                 "quantity": 1,
-                "unitPriceCents": 4500
+                "unitPriceCents": 4500,
+                "customerSupplied": true,
+                "isUsed": true
             }),
         )
         .await?;
@@ -542,6 +616,8 @@ mod tests {
             parse_tool_json(&item_res, false)?["totals"]["totalCents"],
             22500
         );
+
+        assert_service_order_item_details(&client, &base_url, order_id).await?;
 
         let status_res = call_mcp_tool(
             &client,
@@ -569,14 +645,10 @@ mod tests {
             "VALIDATION_ERROR"
         );
 
-        let summary_res =
-            call_mcp_tool(&client, &base_url, 7, "get_dashboard_summary", json!({})).await?;
-        let summary = parse_tool_json(&summary_res, false)?;
-        assert_eq!(summary["inProgressCount"], 1);
-        assert_eq!(summary["activeClientsCount"], 1);
+        assert_mcp_dashboard_counts(&client, &base_url).await?;
 
         let emitted_count = events.lock().map_err(|_| "lock poisoned")?.len();
-        assert_eq!(emitted_count, 5);
+        assert_eq!(emitted_count, 6);
 
         let _ = shutdown_tx.send(());
         let _ = handle.await;

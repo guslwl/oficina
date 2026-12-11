@@ -451,6 +451,10 @@ function createStatefulMockIPC() {
             serviceOrderId: orderId,
             parentItemId: resolvedParentId,
             kind: itemInput.kind,
+            side: itemInput.side ?? null,
+            position: itemInput.position ?? null,
+            customerSupplied: itemInput.customerSupplied ?? false,
+            isUsed: itemInput.isUsed ?? false,
             description: itemInput.description.trim(),
             quantity: itemInput.quantity,
             unitPriceCents: itemInput.unitPriceCents,
@@ -491,6 +495,10 @@ function createStatefulMockIPC() {
               serviceOrderId: id,
               parentItemId: resolvedParentId,
               kind: itemInput.kind,
+              side: itemInput.side ?? null,
+              position: itemInput.position ?? null,
+              customerSupplied: itemInput.customerSupplied ?? false,
+              isUsed: itemInput.isUsed ?? false,
               description: itemInput.description.trim(),
               quantity: itemInput.quantity,
               unitPriceCents: itemInput.unitPriceCents,
@@ -788,6 +796,13 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const serviceDiscInput = within(createOsDialog).getByLabelText("Desc. (R$)");
     await user.clear(serviceDiscInput);
     await user.type(serviceDiscInput, "20,00");
+    const locationSummary = within(createOsDialog).getByText("Localização");
+    expect(locationSummary.closest("details")).not.toHaveAttribute("open");
+    await user.click(locationSummary);
+    await user.selectOptions(within(createOsDialog).getByLabelText("Lado (opcional)"), "both");
+    await user.selectOptions(within(createOsDialog).getByLabelText("Posição (opcional)"), "front");
+    await user.click(locationSummary);
+    expect(locationSummary.closest("details")).not.toHaveAttribute("open");
 
     // Add linked part to service 1
     await user.click(
@@ -805,6 +820,14 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     expect(partUnitInput).toHaveAttribute("autocomplete", "off");
     await user.clear(partUnitInput);
     await user.type(partUnitInput, "75,00");
+    const partSummary = within(createOsDialog).getByText("Origem e condição");
+    expect(partSummary.closest("details")).not.toHaveAttribute("open");
+    await user.click(partSummary);
+    await user.click(
+      within(createOsDialog).getByRole("checkbox", { name: "Peça fornecida pelo cliente" }),
+    );
+    await user.click(within(createOsDialog).getByRole("checkbox", { name: "Peça usada" }));
+    await user.click(partSummary);
 
     // OS-level discount & footerNotes
     const osDiscountInput = within(createOsDialog).getByLabelText("Desconto geral da OS (R$)");
@@ -837,6 +860,8 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
       "Descrição / Solicitação *",
     );
     expect(editDescriptionInput).toHaveValue("Troca de Freios: lado Esquerdo");
+    expect(within(editOsDialog).getByText("Ambos os lados · Dianteiro")).toBeInTheDocument();
+    expect(within(editOsDialog).getByText("Fornecida pelo cliente · Usada")).toBeInTheDocument();
     await user.selectOptions(within(editOsDialog).getByLabelText("Status *"), "completed");
     await user.clear(editDescriptionInput);
     await user.type(editDescriptionInput, "troca de freios com alinhamento");
@@ -861,6 +886,13 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     expect(within(printDialog).getByText("ABC1D23")).toBeInTheDocument();
     expect(within(printDialog).getByText("Mão de Obra (freios dianteiros)")).toBeInTheDocument();
     expect(within(printDialog).getByText("Jogo de Pastilhas com Sensor")).toBeInTheDocument();
+    expect(within(printDialog).getByText("Ambos os lados · Dianteiro")).toBeInTheDocument();
+    expect(
+      within(printDialog).getByText("Peça fornecida pelo cliente · Peça usada"),
+    ).toBeInTheDocument();
+    expect(
+      within(printDialog).getByText("Esta peça não será coberta pela garantia da oficina."),
+    ).toBeInTheDocument();
     expect(
       within(printDialog).getByText(/Garantia de 90 dias para serviços\./),
     ).toBeInTheDocument();
@@ -881,7 +913,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     expect(printSpy).toHaveBeenCalledTimes(1);
 
     printSpy.mockRestore();
-  }, 15000);
+  }, 25000);
 
   it("creates an unregistered Cliente inline from Novo Veículo modal", async () => {
     const user = userEvent.setup();

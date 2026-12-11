@@ -1,8 +1,25 @@
-import { Plus, PlusSquare, Trash2, X } from "lucide-react";
-import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, Plus, PlusSquare, Trash2, X } from "lucide-react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useCapitalizationOnBlur } from "../../hooks/useCapitalizationOnBlur";
-import type { ServiceHistorySuggestion } from "../../types/serviceOrder";
+import type {
+  ServiceHistorySuggestion,
+  ServicePosition,
+  ServiceSide,
+} from "../../types/serviceOrder";
 import { formatCurrencyCents } from "../../utils/money";
+import {
+  formatPartCondition,
+  formatServiceLocation,
+  SERVICE_POSITION_OPTIONS,
+  SERVICE_SIDE_OPTIONS,
+} from "../../utils/serviceOrderItemDetails";
 import { Button } from "../ui/Button";
 import { CurrencyInput } from "../ui/CurrencyInput";
 import { ServiceDescriptionAutocomplete } from "./ServiceDescriptionAutocomplete";
@@ -31,6 +48,31 @@ export interface ServiceOrderItemsEditorProps {
 }
 
 const PART_GRID_COLS = "md:grid-cols-[minmax(0,1fr)_72px_108px_108px_124px]";
+const LOCATION_SELECT_CLASS =
+  "w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500";
+
+function ItemDetailsDisclosure({
+  label,
+  value,
+  className,
+  children,
+}: {
+  label: string;
+  value: string;
+  className: string;
+  children: ReactNode;
+}) {
+  return (
+    <details className={`group ${className}`}>
+      <summary className="grid min-h-8 cursor-pointer list-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded px-1 py-1 text-xs text-slate-600 hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-blue-500 [&::-webkit-details-marker]:hidden [@media(pointer:coarse)]:min-h-11">
+        <span className="font-medium">{label}</span>
+        <span className="break-words text-right text-slate-500">{value}</span>
+        <ChevronDown className="h-3.5 w-3.5 group-open:rotate-180" aria-hidden="true" />
+      </summary>
+      {children}
+    </details>
+  );
+}
 
 function preventEnterSubmit(event: KeyboardEvent<HTMLInputElement>) {
   if (event.key === "Enter") {
@@ -61,7 +103,7 @@ function PartRowEditor({
   const { recordEdit, applyOnBlur } = useCapitalizationOnBlur(changeDescription);
   const lineNetCents = computeDraftPartNetCents(part);
   const branchClass = isTreeBranch
-    ? "relative before:pointer-events-none before:absolute before:-left-3.5 before:top-1/2 before:h-0.5 before:w-3.5 before:bg-slate-200"
+    ? "relative before:pointer-events-none before:absolute before:-left-3.5 before:top-6 before:h-0.5 before:w-3.5 before:bg-slate-200"
     : "";
   const removeLabel = part.description.trim()
     ? `Remover peça ${part.description.trim()}`
@@ -172,6 +214,34 @@ function PartRowEditor({
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
+      <ItemDetailsDisclosure
+        label="Origem e condição"
+        value={formatPartCondition(part, true)}
+        className="col-span-full border-t border-slate-200"
+      >
+        <div className="flex flex-wrap gap-x-4 gap-y-1 px-1 pb-1 pt-1">
+          <label className="inline-flex min-h-7 items-center gap-1.5 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              className="h-4 w-4 shrink-0 accent-blue-600"
+              checked={part.customerSupplied ?? false}
+              disabled={disabled}
+              onChange={(event) => onChange({ ...part, customerSupplied: event.target.checked })}
+            />
+            Peça fornecida pelo cliente
+          </label>
+          <label className="inline-flex min-h-7 items-center gap-1.5 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              className="h-4 w-4 shrink-0 accent-blue-600"
+              checked={part.isUsed ?? false}
+              disabled={disabled}
+              onChange={(event) => onChange({ ...part, isUsed: event.target.checked })}
+            />
+            Peça usada
+          </label>
+        </div>
+      </ItemDetailsDisclosure>
     </div>
   );
 }
@@ -491,6 +561,17 @@ export function ServiceOrderItemsEditor({
             const servicePendingImport =
               pendingImport?.serviceKey === service.localKey ? pendingImport.suggestion : null;
 
+            function updateLocation(
+              location: Partial<Pick<DraftServiceGroup, "side" | "position">>,
+            ) {
+              onChange({
+                ...value,
+                services: value.services.map((row) =>
+                  row.localKey === service.localKey ? { ...row, ...location } : row,
+                ),
+              });
+            }
+
             return (
               <div
                 key={service.localKey}
@@ -524,6 +605,55 @@ export function ServiceOrderItemsEditor({
                     Remover serviço
                   </Button>
                 </div>
+
+                <ItemDetailsDisclosure
+                  label="Localização"
+                  value={formatServiceLocation(service)}
+                  className="border-b border-slate-100 pb-1"
+                >
+                  <div className="grid max-w-sm grid-cols-2 gap-2 px-1 pb-1 pt-1">
+                    <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-slate-600">
+                      Lado (opcional)
+                      <select
+                        className={LOCATION_SELECT_CLASS}
+                        disabled={disabled}
+                        value={service.side ?? ""}
+                        onChange={(event) =>
+                          updateLocation({
+                            side: (event.target.value || null) as ServiceSide | null,
+                          })
+                        }
+                      >
+                        <option value="">Não informado</option>
+                        {Object.entries(SERVICE_SIDE_OPTIONS).map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-slate-600">
+                      Posição (opcional)
+                      <select
+                        className={LOCATION_SELECT_CLASS}
+                        disabled={disabled}
+                        value={service.position ?? ""}
+                        onChange={(event) =>
+                          updateLocation({
+                            position: (event.target.value || null) as ServicePosition | null,
+                          })
+                        }
+                      >
+                        <option value="">Não informada</option>
+                        {Object.entries(SERVICE_POSITION_OPTIONS).map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </ItemDetailsDisclosure>
 
                 {isConfirmingRemoval ? (
                   <div

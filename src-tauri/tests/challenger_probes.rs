@@ -14,8 +14,9 @@ use oficina_lib::db::{open_db, open_in_memory_db};
 use oficina_lib::error::AppError;
 use oficina_lib::models::client::ClientInput;
 use oficina_lib::models::service_order::{
-    CreateServiceOrderInput, ServiceOrderItem, ServiceOrderItemInput, ServiceOrderItemKind,
-    ServiceOrderStatus, UpdateServiceOrderInput, compute_service_order_totals,
+    CreateServiceOrderInput, ServiceOrderItem, ServiceOrderItemDetails, ServiceOrderItemInput,
+    ServiceOrderItemKind, ServiceOrderStatus, UpdateServiceOrderInput,
+    compute_service_order_totals,
 };
 use oficina_lib::models::vehicle::{VehicleInput, normalize_plate};
 use rusqlite::Connection;
@@ -69,6 +70,7 @@ fn make_item(
         quantity,
         unit_price_cents,
         discount_cents,
+        details: ServiceOrderItemDetails::default(),
     }
 }
 
@@ -236,6 +238,7 @@ fn integer_cents_overflow_and_discount_boundaries_and_differential_vectors() -> 
         discount_cents: None,
         parent_item_id: None,
         parent_item_index: None,
+        details: ServiceOrderItemDetails::default(),
     };
     let Err(input_err) = mul_overflow_input.validate_and_normalize() else {
         panic!("expected overflow error on ServiceOrderItemInput");
@@ -328,6 +331,7 @@ fn create_service_order_rolls_back_atomically_when_item_two_fails() -> TestResul
                     discount_cents: Some(0),
                     parent_item_id: None,
                     parent_item_index: None,
+                    details: ServiceOrderItemDetails::default(),
                 },
                 ServiceOrderItemInput {
                     kind: ServiceOrderItemKind::Part,
@@ -337,6 +341,7 @@ fn create_service_order_rolls_back_atomically_when_item_two_fails() -> TestResul
                     discount_cents: Some(5_001),
                     parent_item_id: None,
                     parent_item_index: None,
+                    details: ServiceOrderItemDetails::default(),
                 },
             ],
         },
@@ -362,6 +367,7 @@ fn create_service_order_rolls_back_atomically_when_item_two_fails() -> TestResul
                     discount_cents: Some(0),
                     parent_item_id: None,
                     parent_item_index: None,
+                    details: ServiceOrderItemDetails::default(),
                 },
                 ServiceOrderItemInput {
                     kind: ServiceOrderItemKind::Part,
@@ -371,6 +377,7 @@ fn create_service_order_rolls_back_atomically_when_item_two_fails() -> TestResul
                     discount_cents: Some(0),
                     parent_item_id: None,
                     parent_item_index: None,
+                    details: ServiceOrderItemDetails::default(),
                 },
             ],
         },
@@ -418,6 +425,7 @@ fn add_service_order_item_rolls_back_on_total_overflow() -> TestResult {
                 discount_cents: Some(0),
                 parent_item_id: None,
                 parent_item_index: None,
+                details: ServiceOrderItemDetails::default(),
             }],
         },
     )?;
@@ -433,6 +441,7 @@ fn add_service_order_item_rolls_back_on_total_overflow() -> TestResult {
             discount_cents: Some(0),
             parent_item_id: None,
             parent_item_index: None,
+            details: ServiceOrderItemDetails::default(),
         },
     );
     assert!(add_overflow.is_err());
@@ -464,6 +473,7 @@ fn archived_service_order_blocks_item_and_status_mutations() -> TestResult {
                 discount_cents: Some(0),
                 parent_item_id: None,
                 parent_item_index: None,
+                details: ServiceOrderItemDetails::default(),
             }],
         },
     )?;
@@ -486,6 +496,7 @@ fn archived_service_order_blocks_item_and_status_mutations() -> TestResult {
             discount_cents: Some(0),
             parent_item_id: None,
             parent_item_index: None,
+            details: ServiceOrderItemDetails::default(),
         },
     ) else {
         panic!("expected NOT_FOUND adding item to archived OS");
@@ -503,6 +514,7 @@ fn archived_service_order_blocks_item_and_status_mutations() -> TestResult {
             discount_cents: Some(0),
             parent_item_id: None,
             parent_item_index: None,
+            details: ServiceOrderItemDetails::default(),
         },
     ) else {
         panic!("expected NOT_FOUND updating item on archived OS");
@@ -706,6 +718,7 @@ fn file_backed_wal_concurrent_readers_and_writer_succeed_without_busy() -> TestR
                             discount_cents: Some(0),
                             parent_item_id: None,
                             parent_item_index: None,
+                            details: ServiceOrderItemDetails::default(),
                         }],
                     },
                 )

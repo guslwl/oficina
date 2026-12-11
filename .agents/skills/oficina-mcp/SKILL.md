@@ -42,6 +42,9 @@ Use esta skill sempre que o usuário pedir para consultar, cadastrar, atualizar,
    - Itens têm `kind`: `"service"` (mão de obra) ou `"part"` (peça). Apenas peças podem ser vinculadas a um serviço pai.
    - Dentro de `create_service_order` ou `update_service_order` (criação em lote), use `parentItemIndex` (índice `0-based` de um item `"service"` anterior no mesmo array `items`).
    - Em `add_service_order_item` ou `update_service_order_item`, use `parentItemId` (ID real de um item `"service"` já existente na mesma OS). Nunca envie `parentItemId` e `parentItemIndex` juntos.
+   - Registre lado e posição somente no serviço, em campos opcionais e independentes. Aceite “ambos” para o lado.
+   - Registre `customerSupplied` e `isUsed` somente na peça, inclusive se ela for avulsa. As duas marcações podem estar ativas juntas e cada peça marcada gera um aviso de garantia na OS.
+   - Em edições, preserve os valores atuais de localização e de classificação quando a solicitação tratar de outros campos. Ao usar sugestões do histórico para cadastrar novos itens, registre esses detalhes conforme o que foi informado para a nova OS.
 
 5. **Placas e unicidade**
    - Aceita padrão antigo (`ABC1234` ou `ABC-1234`) e Mercosul (`ABC1D23`). A normalização remove o hífen e converte para maiúsculas.

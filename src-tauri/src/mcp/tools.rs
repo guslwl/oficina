@@ -29,8 +29,8 @@ use crate::mcp::JsonRpcError;
 use crate::models::client::ClientInput;
 use crate::models::mcp::DataChangedEvent;
 use crate::models::service_order::{
-    CreateServiceOrderInput, ServiceOrderItemInput, ServiceOrderItemKind, ServiceOrderStatus,
-    UpdateServiceOrderInput,
+    CreateServiceOrderInput, ServiceOrderItemDetails, ServiceOrderItemInput, ServiceOrderItemKind,
+    ServiceOrderStatus, UpdateServiceOrderInput,
 };
 use crate::models::vehicle::VehicleInput;
 use crate::simples_api::PlateLookupState;
@@ -248,6 +248,8 @@ struct McpServiceOrderItemInput {
     parent_item_id: Option<i64>,
     /// Índice (0-based) de um item "service" anterior na mesma lista para vincular uma peça.
     parent_item_index: Option<usize>,
+    #[serde(flatten)]
+    details: ServiceOrderItemDetails,
 }
 
 impl From<McpServiceOrderItemInput> for ServiceOrderItemInput {
@@ -260,6 +262,7 @@ impl From<McpServiceOrderItemInput> for ServiceOrderItemInput {
             discount_cents: value.discount_cents,
             parent_item_id: value.parent_item_id,
             parent_item_index: value.parent_item_index,
+            details: value.details,
         }
     }
 }
@@ -333,6 +336,8 @@ struct AddServiceOrderItemParams {
     discount_cents: Option<i64>,
     /// ID opcional de um item "service" da mesma OS para vincular esta peça.
     parent_item_id: Option<i64>,
+    #[serde(flatten)]
+    details: ServiceOrderItemDetails,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -352,6 +357,8 @@ struct UpdateServiceOrderItemParams {
     discount_cents: Option<i64>,
     /// ID opcional de um item "service" da mesma OS para vincular esta peça.
     parent_item_id: Option<i64>,
+    #[serde(flatten)]
+    details: ServiceOrderItemDetails,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1053,6 +1060,7 @@ async fn call_service_order_item_tool(
                         discount_cents: params.discount_cents,
                         parent_item_id: params.parent_item_id,
                         parent_item_index: None,
+                        details: params.details,
                     },
                 )
             })
@@ -1076,6 +1084,7 @@ async fn call_service_order_item_tool(
                         discount_cents: params.discount_cents,
                         parent_item_id: params.parent_item_id,
                         parent_item_index: None,
+                        details: params.details,
                     },
                 )
             })

@@ -8,7 +8,12 @@ import {
   formatPlate,
 } from "../utils/format";
 import { computeLineNetCents, formatCurrencyCents } from "../utils/money";
-import type { ServiceOrderDetail, WorkshopSettings } from "./types";
+import {
+  formatPartCondition,
+  formatServiceLocation,
+  PART_WARRANTY_WARNING,
+} from "../utils/serviceOrderItemDetails";
+import type { ServiceOrderDetail, ServiceOrderItem, WorkshopSettings } from "./types";
 
 export function buildTelUrl(phone: string | null | undefined): string | null {
   const raw = phone?.trim() ?? "";
@@ -52,6 +57,15 @@ export function formatServiceOrderWhatsAppSummary(
     `*OS #${order.id}* — ${STATUS_LABELS[order.status]}`,
     `Abertura: ${formatDateTime(order.openedAt)}`,
   ];
+
+  function appendPart(part: ServiceOrderItem) {
+    const partNet = computeLineNetCents(part);
+    lines.push(`   - ${part.quantity}x ${part.description} (${formatCurrencyCents(partNet)})`);
+    const condition = formatPartCondition(part);
+    if (condition) {
+      lines.push(`     *Aviso de garantia* (${condition})\n     ${PART_WARRANTY_WARNING}`);
+    }
+  }
 
   if (order.dueAt) {
     lines.push(`Previsão: ${formatDate(order.dueAt)}`);
@@ -97,10 +111,12 @@ export function formatServiceOrderWhatsAppSummary(
 
     for (const [idx, group] of serviceGroups.entries()) {
       const serviceNet = computeLineNetCents(group.service);
-      lines.push(`${idx + 1}. ${group.service.description} — ${formatCurrencyCents(serviceNet)}`);
+      const location = formatServiceLocation(group.service);
+      lines.push(
+        `${idx + 1}. ${group.service.description}${location ? ` (${location})` : ""} — ${formatCurrencyCents(serviceNet)}`,
+      );
       for (const part of group.parts) {
-        const partNet = computeLineNetCents(part);
-        lines.push(`   - ${part.quantity}x ${part.description} (${formatCurrencyCents(partNet)})`);
+        appendPart(part);
       }
     }
 
@@ -109,8 +125,7 @@ export function formatServiceOrderWhatsAppSummary(
         lines.push("Peças avulsas:");
       }
       for (const part of standaloneParts) {
-        const partNet = computeLineNetCents(part);
-        lines.push(`   - ${part.quantity}x ${part.description} (${formatCurrencyCents(partNet)})`);
+        appendPart(part);
       }
     }
   }

@@ -9,6 +9,8 @@ import {
   formatPrintTimestamp,
 } from "../../utils/format";
 import { computeLineNetCents, formatCurrencyCents } from "../../utils/money";
+import { formatServiceLocation } from "../../utils/serviceOrderItemDetails";
+import { PartWarrantyNotice } from "../serviceOrders/PartWarrantyNotice";
 import { groupOrderItems } from "../serviceOrders/serviceOrderDraft";
 import { STATUS_LABELS } from "../ui/Badge";
 import { DEFAULT_PRINT_LAYOUT, type ServiceOrderPrintLayout } from "./printLayout";
@@ -22,6 +24,13 @@ export interface ServiceOrderPrintViewProps {
 }
 
 const DEFAULT_WORKSHOP_NAME = "Oficina Mecânica";
+
+function PrintServiceLocation({ service }: { service: ServiceOrderItem }) {
+  const location = formatServiceLocation(service);
+  return location ? (
+    <span className="block text-xs font-normal text-slate-600 print:text-black">{location}</span>
+  ) : null;
+}
 
 interface PrintViewContext {
   detail: ServiceOrderDetail;
@@ -332,6 +341,7 @@ function ClassicPrintLayout({ ctx }: { ctx: PrintViewContext }) {
                         <tr key={part.id} className="print-avoid-break">
                           <td className="break-words px-3 py-2 text-slate-900 print:text-black">
                             <span>{part.description}</span>
+                            <PartWarrantyNotice part={part} />
                           </td>
                           <ClassicItemNumericCells
                             item={part}
@@ -445,6 +455,7 @@ function ClassicServiceGroupRows({
           <span className="font-semibold text-slate-900 print:text-black">
             {service.description}
           </span>
+          <PrintServiceLocation service={service} />
         </td>
         <ClassicItemNumericCells item={service} showDiscountCol={showDiscountCol} isService />
       </tr>
@@ -456,7 +467,10 @@ function ClassicServiceGroupRows({
                 ↳
               </span>
               <span className="sr-only">Peça vinculada ao serviço {service.description}: </span>
-              <span className="break-words">{part.description}</span>
+              <span className="min-w-0 break-words">
+                {part.description}
+                <PartWarrantyNotice part={part} />
+              </span>
             </span>
           </td>
           <ClassicItemNumericCells item={part} showDiscountCol={showDiscountCol} />
@@ -665,6 +679,7 @@ function CardsPrintLayout({ ctx }: { ctx: PrintViewContext }) {
                         <p className="break-words text-sm font-bold text-slate-900 print:text-black">
                           {service.description}
                         </p>
+                        <PrintServiceLocation service={service} />
                         <p className="mt-0.5 text-[11px] font-medium uppercase tracking-wide text-slate-500 print:text-slate-700">
                           Mão de obra
                           {service.quantity > 1
@@ -833,6 +848,7 @@ function CardsPartRow({
         <p className="text-xs tabular-nums text-slate-500 print:text-slate-700">
           {part.quantity.toLocaleString("pt-BR")} × {formatCurrencyCents(part.unitPriceCents)}
         </p>
+        <PartWarrantyNotice part={part} />
       </div>
       <div className="shrink-0 text-right">
         <p className="text-sm font-semibold tabular-nums text-slate-900 print:text-black">
@@ -1127,6 +1143,7 @@ function MinimalServiceGroupRows({
           <span className="break-words font-semibold text-slate-900 print:text-black">
             {service.description}
           </span>
+          <PrintServiceLocation service={service} />
         </td>
         <td className="whitespace-nowrap px-3 py-2.5 text-right align-top tabular-nums text-slate-500 print:text-slate-800">
           {service.quantity > 1
@@ -1183,6 +1200,7 @@ function MinimalPartRow({
           }
         >
           {part.description}
+          <PartWarrantyNotice part={part} />
         </div>
       </td>
       <td className="whitespace-nowrap px-3 py-1.5 text-right align-top tabular-nums text-slate-500 print:text-slate-800">
