@@ -429,6 +429,7 @@ export function ServiceOrdersPage({
   const [createOpen, setCreateOpen] = useState(false);
   const [createVehicleInlineOpen, setCreateVehicleInlineOpen] = useState(false);
   const [createForm, setCreateForm] = useState<OrderFormState>(() => createEmptyOrderForm());
+  const [createDescriptionEdited, setCreateDescriptionEdited] = useState(false);
   const [createDraft, setCreateDraft] = useState<DraftItemsState>(createInitialDraftItemsState);
   const [createInitialSnapshot, setCreateInitialSnapshot] = useState("");
   const [creating, setCreating] = useState(false);
@@ -478,6 +479,12 @@ export function ServiceOrdersPage({
   const editReopenBannerRef = useRef<HTMLDivElement>(null);
   const editReopenCancelBtnRef = useRef<HTMLButtonElement>(null);
 
+  const createDescription = createDescriptionEdited
+    ? createForm.description
+    : createDraft.services
+        .map((service) => service.description.trim())
+        .filter(Boolean)
+        .join("; ");
   const createIsDirty =
     createOpen && serializeOrderSnapshot(createForm, createDraft) !== createInitialSnapshot;
   const editIsDirty =
@@ -613,6 +620,7 @@ export function ServiceOrdersPage({
       const nextDraft = createInitialDraftItemsState();
       setCreateVehicleInlineOpen(false);
       setCreateForm(nextForm);
+      setCreateDescriptionEdited(false);
       setCreateDraft(nextDraft);
       setCreateInitialSnapshot(serializeOrderSnapshot(nextForm, nextDraft));
       setCreateError(null);
@@ -772,7 +780,10 @@ export function ServiceOrdersPage({
     setCreateFieldErrors({});
     setCreateDiscardConfirmOpen(false);
 
-    const { fieldErrors, parsed } = validateOrderForm(createForm, createDraft);
+    const { fieldErrors, parsed } = validateOrderForm(
+      { ...createForm, description: createDescription },
+      createDraft,
+    );
     if (!parsed) {
       setCreateFieldErrors(fieldErrors);
       focusFirstOrderError(fieldErrors, {
@@ -1455,9 +1466,10 @@ export function ServiceOrdersPage({
           <Input
             ref={createDescriptionRef}
             label="Descrição / Solicitação *"
-            value={createForm.description}
+            value={createDescription}
             disabled={creating}
             onChange={(e) => {
+              setCreateDescriptionEdited(true);
               setCreateForm((prev) => ({ ...prev, description: e.target.value }));
               clearCreateFieldError("description");
             }}
@@ -1480,6 +1492,12 @@ export function ServiceOrdersPage({
               onChange={(nextDraft) => {
                 setCreateDraft(nextDraft);
                 clearCreateFieldError("items");
+                if (
+                  !createDescriptionEdited &&
+                  nextDraft.services.some((service) => service.description.trim())
+                ) {
+                  clearCreateFieldError("description");
+                }
               }}
               active={createOpen}
               disabled={creating}
