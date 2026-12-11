@@ -237,6 +237,7 @@ export function ServiceDescriptionAutocomplete({
         type="text"
         role="combobox"
         autoComplete="off"
+        spellCheck
         aria-expanded={isOpen}
         aria-controls={listboxId}
         aria-autocomplete="list"

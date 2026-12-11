@@ -868,6 +868,7 @@ export function WorkshopSettingsModal({
               <Input
                 label="Endereço"
                 value={address}
+                spellCheck
                 onChange={(e) => {
                   setAddress(e.target.value);
                   clearFieldError("address");

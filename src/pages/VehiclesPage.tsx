@@ -1057,6 +1057,7 @@ export function VehiclesPage({
             <textarea
               id="vehicle-notes"
               rows={2}
+              spellCheck
               value={form.notes}
               disabled={saving}
               onChange={(e) => updateFormField("notes", e.target.value)}

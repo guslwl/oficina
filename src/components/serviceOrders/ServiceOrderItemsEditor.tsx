@@ -79,6 +79,7 @@ function PartRowEditor({
           id={`part-desc-${part.localKey}`}
           ref={(el) => registerInputRef(part.localKey, el)}
           type="text"
+          spellCheck
           value={part.description}
           disabled={disabled}
           onChange={(e) => onChange({ ...part, description: e.target.value })}

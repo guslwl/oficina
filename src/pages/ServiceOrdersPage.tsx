@@ -1468,6 +1468,7 @@ export function ServiceOrdersPage({
             label="Descrição / Solicitação *"
             value={createDescription}
             disabled={creating}
+            spellCheck
             onChange={(e) => {
               setCreateDescriptionEdited(true);
               setCreateForm((prev) => ({ ...prev, description: e.target.value }));
@@ -1482,6 +1483,7 @@ export function ServiceOrdersPage({
             label="Diagnóstico inicial"
             value={createForm.diagnosis}
             disabled={creating}
+            spellCheck
             onChange={(e) => setCreateForm((prev) => ({ ...prev, diagnosis: e.target.value }))}
             placeholder="Diagnóstico técnico opcional"
           />
@@ -1536,6 +1538,7 @@ export function ServiceOrdersPage({
             <textarea
               id="create-os-footer"
               rows={2}
+              spellCheck
               value={createForm.footerNotes}
               disabled={creating}
               onChange={(e) => setCreateForm((prev) => ({ ...prev, footerNotes: e.target.value }))}
@@ -1777,6 +1780,7 @@ export function ServiceOrdersPage({
                 label="Descrição / Solicitação *"
                 value={editForm.description}
                 disabled={savingEdit}
+                spellCheck
                 onChange={(e) => {
                   setEditForm((prev) => ({ ...prev, description: e.target.value }));
                   clearEditFieldError("description");
@@ -1789,6 +1793,7 @@ export function ServiceOrdersPage({
                 label="Diagnóstico inicial"
                 value={editForm.diagnosis}
                 disabled={savingEdit}
+                spellCheck
                 onChange={(e) => setEditForm((prev) => ({ ...prev, diagnosis: e.target.value }))}
                 placeholder="Diagnóstico técnico opcional"
               />
@@ -1844,6 +1849,7 @@ export function ServiceOrdersPage({
                 <textarea
                   id="edit-os-footer"
                   rows={2}
+                  spellCheck
                   value={editForm.footerNotes}
                   disabled={savingEdit}
                   onChange={(e) =>

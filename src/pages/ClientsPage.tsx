@@ -873,6 +873,7 @@ export function ClientsPage({
             <textarea
               id="client-notes"
               rows={3}
+              spellCheck
               value={form.notes}
               onChange={(e) => updateFormField("notes", e.target.value)}
               placeholder="Anotações adicionais sobre o cliente..."

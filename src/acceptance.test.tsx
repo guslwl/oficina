@@ -759,17 +759,17 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const createOsDialog = screen.getByRole("dialog", { name: "Nova Ordem de Serviço" });
     await user.click(within(createOsDialog).getByLabelText("Veículo *"));
     await user.click(within(createOsDialog).getByRole("option", { name: /ABC1D23/i }));
-    await user.type(
-      within(createOsDialog).getByLabelText("Descrição / Solicitação *"),
-      "Troca de freios e alinhamento",
-    );
-    await user.type(
-      within(createOsDialog).getByLabelText("Diagnóstico inicial"),
-      "Pastilhas no limite mínimo",
-    );
+    const descriptionInput = within(createOsDialog).getByLabelText("Descrição / Solicitação *");
+    expect(descriptionInput).toHaveAttribute("spellcheck", "true");
+    await user.type(descriptionInput, "Troca de freios e alinhamento");
+    const diagnosisInput = within(createOsDialog).getByLabelText("Diagnóstico inicial");
+    expect(diagnosisInput).toHaveAttribute("spellcheck", "true");
+    await user.type(diagnosisInput, "Pastilhas no limite mínimo");
 
     // First service
-    await user.type(within(createOsDialog).getByLabelText("Serviço"), "Mão de obra freios");
+    const serviceInput = within(createOsDialog).getByLabelText("Serviço");
+    expect(serviceInput).toHaveAttribute("spellcheck", "true");
+    await user.type(serviceInput, "Mão de obra freios");
     const laborInput = within(createOsDialog).getByLabelText("Mão de obra (R$)");
     await user.clear(laborInput);
     await user.type(laborInput, "200,00");
@@ -781,7 +781,9 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     await user.click(
       within(createOsDialog).getByRole("button", { name: /Adicionar peça ao serviço 1/i }),
     );
-    await user.type(within(createOsDialog).getByLabelText("Peça"), "Jogo de pastilhas");
+    const partDescriptionInput = within(createOsDialog).getByLabelText("Peça");
+    expect(partDescriptionInput).toHaveAttribute("spellcheck", "true");
+    await user.type(partDescriptionInput, "Jogo de pastilhas");
     const partQtyInput = within(createOsDialog).getByLabelText("Qtd");
     await user.clear(partQtyInput);
     await user.type(partQtyInput, "2");
@@ -793,10 +795,9 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const osDiscountInput = within(createOsDialog).getByLabelText("Desconto geral da OS (R$)");
     await user.clear(osDiscountInput);
     await user.type(osDiscountInput, "10,00");
-    await user.type(
-      within(createOsDialog).getByLabelText(/Observações de rodapé/i),
-      "Garantia de 90 dias para serviços.",
-    );
+    const footerInput = within(createOsDialog).getByLabelText(/Observações de rodapé/i);
+    expect(footerInput).toHaveAttribute("spellcheck", "true");
+    await user.type(footerInput, "Garantia de 90 dias para serviços.");
 
     // Live total preview: (200 - 20) + (2 * 75) - 10 = 180 + 150 - 10 = 320,00
     expect(within(createOsDialog).getByText(/320,00/)).toBeInTheDocument();
