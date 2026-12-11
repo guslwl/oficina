@@ -51,7 +51,3 @@ Qualidade:
 npm run test:all       # Vitest + testes Rust
 npm run check:all      # Biome, tsc, rustfmt e clippy
 ```
-
-## Releases
-
-Para publicar uma versão, abra **Actions → Release → Run workflow** no GitHub, selecione a branch `main` e clique em **Run workflow**. O workflow [`release.yml`](.github/workflows/release.yml) executa os checks, compila com `tauri build --no-bundle` e cria a release com o portable versionado e a cópia de nome fixo `oficina_x64-portable.exe`.
