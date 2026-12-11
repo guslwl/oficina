@@ -54,4 +54,4 @@ npm run check:all      # Biome, tsc, rustfmt e clippy
 
 ## Releases
 
-O workflow [`release.yml`](.github/workflows/release.yml) roda a cada push na `main`, executa os checks, compila com `tauri build --no-bundle` e cria a release com o portable versionado e a cópia de nome fixo `oficina_x64-portable.exe`.
+Para publicar uma versão, abra **Actions → Release → Run workflow** no GitHub, selecione a branch `main` e clique em **Run workflow**. O workflow [`release.yml`](.github/workflows/release.yml) executa os checks, compila com `tauri build --no-bundle` e cria a release com o portable versionado e a cópia de nome fixo `oficina_x64-portable.exe`.
