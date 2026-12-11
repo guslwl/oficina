@@ -7,7 +7,7 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{AppError, AppResult};
-use migrations::{CURRENT_SCHEMA_VERSION, MIGRATION_V1_SQL, MIGRATION_V2_SQL};
+use migrations::{CURRENT_SCHEMA_VERSION, MIGRATION_V1_SQL, MIGRATION_V2_SQL, MIGRATION_V3_SQL};
 
 const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
 const REQUIRED_TABLES: [&str; 5] = [
@@ -152,6 +152,9 @@ pub fn run_migrations(conn: &mut Connection) -> AppResult<()> {
         if current_version < 2 {
             tx.execute_batch(MIGRATION_V2_SQL)?;
         }
+        if current_version < 3 {
+            tx.execute_batch(MIGRATION_V3_SQL)?;
+        }
         tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
         tx.commit()?;
     }
@@ -180,7 +183,7 @@ mod tests {
         let mut conn = open_in_memory_db()?;
 
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
 
         let fk_enabled: i64 = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
         assert_eq!(fk_enabled, 1);
@@ -282,13 +285,13 @@ mod tests {
         // Idempotent re-run
         run_migrations(&mut conn)?;
         let version_after: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        assert_eq!(version_after, 2);
+        assert_eq!(version_after, 3);
 
         Ok(())
     }
 
     #[test]
-    fn migrates_v1_database_to_v2_and_cascades_parent_item_deletion() -> AppResult<()> {
+    fn migrates_v1_database_and_cascades_parent_item_deletion() -> AppResult<()> {
         let mut conn = Connection::open_in_memory()?;
         configure_connection(&conn)?;
         conn.execute_batch(MIGRATION_V1_SQL)?;
@@ -319,17 +322,26 @@ mod tests {
         run_migrations(&mut conn)?;
 
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
 
         let cols = table_columns(&conn, "service_order_items")?;
         assert!(cols.contains("parent_item_id"));
 
-        let legacy_parent: Option<i64> = conn.query_row(
-            "SELECT parent_item_id FROM service_order_items WHERE id = ?1",
+        let legacy_item = conn.query_row(
+            "SELECT parent_item_id, side, position, customer_supplied, is_used
+             FROM service_order_items WHERE id = ?1",
             [legacy_service_id],
-            |row| row.get(0),
+            |row| {
+                Ok((
+                    row.get::<_, Option<i64>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, bool>(3)?,
+                    row.get::<_, bool>(4)?,
+                ))
+            },
         )?;
-        assert!(legacy_parent.is_none());
+        assert_eq!(legacy_item, (None, None, None, false, false));
 
         // Insert child part linked to legacy service and verify ON DELETE CASCADE
         conn.execute(
@@ -472,7 +484,7 @@ mod tests {
         };
         assert_eq!(future_err.payload().code, "VALIDATION_ERROR");
 
-        // 5. Valid v1 DB -> migrates to v2
+        // 5. Valid v1 DB -> migrates to the current schema
         let v1_path = dir.path().join("legacy_v1.db");
         {
             let v1_conn = Connection::open(&v1_path)?;

@@ -1,5 +1,6 @@
 import { ArrowLeft, Car, MessageCircle, Phone, Share2, User } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PartWarrantyNotice } from "../../components/serviceOrders/PartWarrantyNotice";
 import { groupOrderItems } from "../../components/serviceOrders/serviceOrderDraft";
 import { ServiceOrderStatusBadge } from "../../components/ui/Badge";
 import {
@@ -11,6 +12,7 @@ import {
   formatPlate,
 } from "../../utils/format";
 import { computeLineNetCents, formatCurrencyCents } from "../../utils/money";
+import { formatServiceLocation } from "../../utils/serviceOrderItemDetails";
 import { getPortalServiceOrderDetail, PortalApiError } from "../api";
 import { buildClientWhatsAppUrl, buildTelUrl } from "../shareSummary";
 import type { ServiceOrderDetail, WorkshopSettings } from "../types";
@@ -313,6 +315,7 @@ export function OrderDetailView({ orderId, workshop, onBack }: OrderDetailViewPr
             <>
               {serviceGroups.map(({ service, parts }, idx) => {
                 const serviceNet = computeLineNetCents(service);
+                const location = formatServiceLocation(service);
                 const groupTotal =
                   serviceNet + parts.reduce((sum, part) => sum + computeLineNetCents(part), 0);
 
@@ -326,6 +329,7 @@ export function OrderDetailView({ orderId, workshop, onBack }: OrderDetailViewPr
                         <p className="text-sm font-bold text-slate-900">
                           {idx + 1}. {service.description}
                         </p>
+                        {location ? <p className="text-xs text-slate-600">{location}</p> : null}
                         <p className="mt-0.5 text-xs text-slate-500">
                           Mão de obra
                           {service.quantity > 1
@@ -361,6 +365,7 @@ export function OrderDetailView({ orderId, workshop, onBack }: OrderDetailViewPr
                                     ? ` • Desc: -${formatCurrencyCents(part.discountCents)}`
                                     : ""}
                                 </p>
+                                <PartWarrantyNotice part={part} />
                               </div>
                             </div>
                             <span className="shrink-0 font-semibold tabular-nums text-slate-900">
@@ -404,6 +409,7 @@ export function OrderDetailView({ orderId, workshop, onBack }: OrderDetailViewPr
                               ? ` • Desc: -${formatCurrencyCents(part.discountCents)}`
                               : ""}
                           </p>
+                          <PartWarrantyNotice part={part} />
                         </div>
                         <span className="shrink-0 font-semibold tabular-nums text-slate-900">
                           {formatCurrencyCents(computeLineNetCents(part))}

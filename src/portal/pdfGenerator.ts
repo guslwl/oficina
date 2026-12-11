@@ -11,6 +11,11 @@ import {
   formatPlate,
 } from "../utils/format";
 import { computeLineNetCents, formatCurrencyCents } from "../utils/money";
+import {
+  formatPartCondition,
+  formatServiceLocation,
+  PART_WARRANTY_WARNING,
+} from "../utils/serviceOrderItemDetails";
 import type { ServiceOrderDetail, ServiceOrderItem, WorkshopSettings } from "./types";
 
 export const DEFAULT_MOBILE_PDF_LAYOUT: ServiceOrderPrintLayout = "cards";
@@ -61,11 +66,11 @@ export function buildPdfFilename(detail: ServiceOrderDetail): string {
 }
 
 interface PartRowMeasurement {
-  part: ServiceOrderItem;
   descLines: string[];
   metaLine: string;
   netText: string;
   discountText: string | null;
+  warningLines: string[];
   height: number;
 }
 
@@ -384,10 +389,15 @@ export function generateServiceOrderPdf(
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     const descLines = doc.splitTextToSize(safe(part.description), descWidth) as string[];
-    const leftHeight = descLines.length * 4.2 + 4.2;
+    const condition = formatPartCondition(part);
+    doc.setFontSize(8);
+    const warningLines = condition
+      ? (doc.splitTextToSize(safe(`${condition}\n${PART_WARRANTY_WARNING}`), descWidth) as string[])
+      : [];
+    const leftHeight = descLines.length * 4.2 + 4.2 + warningLines.length * 3.8;
     const rightHeight = discountText ? 8.5 : 4.5;
     const height = Math.max(11.5, Math.max(leftHeight, rightHeight) + 3.5);
-    return { part, descLines, metaLine, netText, discountText, height };
+    return { descLines, metaLine, netText, discountText, warningLines, height };
   };
 
   const drawPartRow = (measured: PartRowMeasurement, rowTopY: number, drawDivider: boolean) => {
@@ -407,7 +417,16 @@ export function generateServiceOrderPdf(
 
     doc.setFontSize(7.8);
     doc.setTextColor(100, 116, 139);
-    doc.text(measured.metaLine, MARGIN_X + 4, rowTopY + 4.8 + measured.descLines.length * 4.2);
+    const metaY = rowTopY + 4.8 + measured.descLines.length * 4.2;
+    doc.text(measured.metaLine, MARGIN_X + 4, metaY);
+
+    if (measured.warningLines.length > 0) {
+      doc.setFontSize(8);
+      doc.setTextColor(120, 53, 15);
+      measured.warningLines.forEach((line, index) => {
+        doc.text(line, MARGIN_X + 4, metaY + (index + 1) * 3.8);
+      });
+    }
 
     doc.setFont("helvetica", "bold");
     doc.setFontSize(9);
@@ -459,8 +478,12 @@ export function generateServiceOrderPdf(
           ? `MÃO DE OBRA - ${formatInteger(service.quantity)} x ${formatCurrencyCents(service.unitPriceCents)}`
           : "MÃO DE OBRA",
       );
+      const serviceLocation = formatServiceLocation(service);
+      const serviceSubtitleLines = serviceLocation
+        ? [safe(serviceLocation), serviceSubtitle]
+        : [serviceSubtitle];
 
-      const headerLeftH = serviceDescLines.length * 4.4 + 4.4;
+      const headerLeftH = serviceDescLines.length * 4.4 + 4.4 + (serviceLocation ? 3.6 : 0);
       const headerRightH = service.discountCents > 0 ? 10 : 5;
       const headerHeight = Math.max(12.5, Math.max(headerLeftH, headerRightH) + 4);
 
@@ -504,7 +527,7 @@ export function generateServiceOrderPdf(
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7);
       doc.setTextColor(100, 116, 139);
-      doc.text(serviceSubtitle, svcTextX, y + 6.3 + serviceDescLines.length * 4.4);
+      doc.text(serviceSubtitleLines, svcTextX, y + 6.3 + serviceDescLines.length * 4.4);
 
       // Service price (with optional strikethrough gross + emerald discount badge)
       const netText = safe(formatCurrencyCents(serviceNet));

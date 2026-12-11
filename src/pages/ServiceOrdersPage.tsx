@@ -26,6 +26,7 @@ import {
   computeDraftTotals,
   createInitialDraftItemsState,
   type DraftItemsState,
+  type DraftPartRow,
   draftStateToItemInputs,
   itemsToDraftState,
 } from "../components/serviceOrders/serviceOrderDraft";
@@ -136,6 +137,15 @@ function isOrderDueOverdue(order: ServiceOrderListItem): boolean {
 }
 
 function serializeOrderSnapshot(form: OrderFormState, draft: DraftItemsState): string {
+  const partSnapshot = (part: DraftPartRow) => ({
+    description: part.description,
+    quantity: part.quantity,
+    unitPrice: part.unitPrice,
+    discount: part.discount,
+    customerSupplied: part.customerSupplied ?? false,
+    isUsed: part.isUsed ?? false,
+  });
+
   return JSON.stringify({
     vehicleId: form.vehicleId,
     status: form.status,
@@ -148,19 +158,11 @@ function serializeOrderSnapshot(form: OrderFormState, draft: DraftItemsState): s
       description: svc.description,
       laborPrice: svc.laborPrice,
       discount: svc.discount,
-      parts: svc.parts.map((part) => ({
-        description: part.description,
-        quantity: part.quantity,
-        unitPrice: part.unitPrice,
-        discount: part.discount,
-      })),
+      side: svc.side ?? null,
+      position: svc.position ?? null,
+      parts: svc.parts.map(partSnapshot),
     })),
-    standaloneParts: draft.standaloneParts.map((part) => ({
-      description: part.description,
-      quantity: part.quantity,
-      unitPrice: part.unitPrice,
-      discount: part.discount,
-    })),
+    standaloneParts: draft.standaloneParts.map(partSnapshot),
   });
 }
 

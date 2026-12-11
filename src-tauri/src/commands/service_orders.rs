@@ -14,8 +14,9 @@ use crate::models::portal::PortalServiceOrderListResponse;
 use crate::models::service_order::{
     CreateServiceOrderInput, ServiceHistoryPartSuggestion, ServiceHistorySuggestion,
     ServiceHistoryVehicleMatch, ServiceOrder, ServiceOrderDetail, ServiceOrderItem,
-    ServiceOrderItemInput, ServiceOrderItemKind, ServiceOrderListItem, ServiceOrderStatus,
-    UpdateServiceOrderInput, ValidatedServiceOrderItemInput, compute_service_order_totals,
+    ServiceOrderItemDetails, ServiceOrderItemInput, ServiceOrderItemKind, ServiceOrderListItem,
+    ServiceOrderStatus, ServicePosition, ServiceSide, UpdateServiceOrderInput,
+    ValidatedServiceOrderItemInput, compute_service_order_totals,
 };
 
 fn parse_status(raw: &str) -> rusqlite::Result<ServiceOrderStatus> {
@@ -28,6 +29,22 @@ fn parse_item_kind(raw: &str) -> rusqlite::Result<ServiceOrderItemKind> {
     ServiceOrderItemKind::from_str(raw).map_err(|err| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(err))
     })
+}
+
+fn read_optional_enum<T: FromStr<Err = AppError>>(
+    row: &Row<'_>,
+    column: usize,
+) -> rusqlite::Result<Option<T>> {
+    row.get::<_, Option<String>>(column)?
+        .map(|value| value.parse())
+        .transpose()
+        .map_err(|err| {
+            rusqlite::Error::FromSqlConversionFailure(
+                column,
+                rusqlite::types::Type::Text,
+                Box::new(err),
+            )
+        })
 }
 
 fn row_to_service_order(row: &Row<'_>) -> rusqlite::Result<ServiceOrder> {
@@ -59,6 +76,12 @@ fn row_to_service_order_item(row: &Row<'_>) -> rusqlite::Result<ServiceOrderItem
         quantity: row.get(5)?,
         unit_price_cents: row.get(6)?,
         discount_cents: row.get(7)?,
+        details: ServiceOrderItemDetails {
+            side: read_optional_enum(row, 8)?,
+            position: read_optional_enum(row, 9)?,
+            customer_supplied: row.get(10)?,
+            is_used: row.get(11)?,
+        },
     })
 }
 
@@ -84,7 +107,8 @@ fn verify_active_vehicle_and_client(conn: &Connection, vehicle_id: i64) -> AppRe
 
 fn fetch_items_for_order(conn: &Connection, order_id: i64) -> AppResult<Vec<ServiceOrderItem>> {
     let mut stmt = conn.prepare(
-        "SELECT id, service_order_id, parent_item_id, kind, description, quantity, unit_price_cents, discount_cents
+        "SELECT id, service_order_id, parent_item_id, kind, description, quantity, unit_price_cents, discount_cents,
+                side, position, customer_supplied, is_used
          FROM service_order_items
          WHERE service_order_id = ?1
          ORDER BY id ASC",
@@ -124,7 +148,8 @@ fn load_items_by_order(
         .collect::<Vec<_>>()
         .join(", ");
     let items_sql = format!(
-        "SELECT id, service_order_id, parent_item_id, kind, description, quantity, unit_price_cents, discount_cents
+        "SELECT id, service_order_id, parent_item_id, kind, description, quantity, unit_price_cents, discount_cents,
+                side, position, customer_supplied, is_used
          FROM service_order_items
          WHERE service_order_id IN ({placeholders})
          ORDER BY id ASC"
@@ -544,6 +569,34 @@ fn verify_parent_service_item(
     Ok(())
 }
 
+fn insert_order_item(
+    conn: &Connection,
+    order_id: i64,
+    parent_item_id: Option<i64>,
+    item: &ValidatedServiceOrderItemInput,
+) -> AppResult<i64> {
+    conn.execute(
+        "INSERT INTO service_order_items (
+            service_order_id, parent_item_id, kind, description, quantity, unit_price_cents,
+            discount_cents, side, position, customer_supplied, is_used
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            order_id,
+            parent_item_id,
+            item.kind.as_str(),
+            item.description,
+            item.quantity,
+            item.unit_price_cents,
+            item.discount_cents,
+            item.details.side.map(ServiceSide::as_str),
+            item.details.position.map(ServicePosition::as_str),
+            item.details.customer_supplied,
+            item.details.is_used,
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
 fn insert_order_items(
     tx: &Connection,
     order_id: i64,
@@ -562,21 +615,7 @@ fn insert_order_items(
             item.parent_item_id
         };
 
-        tx.execute(
-            "INSERT INTO service_order_items (
-                service_order_id, parent_item_id, kind, description, quantity, unit_price_cents, discount_cents
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                order_id,
-                resolved_parent_id,
-                item.kind.as_str(),
-                item.description,
-                item.quantity,
-                item.unit_price_cents,
-                item.discount_cents,
-            ],
-        )?;
-        inserted_ids.push(tx.last_insert_rowid());
+        inserted_ids.push(insert_order_item(tx, order_id, resolved_parent_id, item)?);
     }
     Ok(())
 }
@@ -770,20 +809,7 @@ pub fn add_service_order_item_db(
         verify_parent_service_item(&tx, service_order_id, pid)?;
     }
 
-    tx.execute(
-        "INSERT INTO service_order_items (
-            service_order_id, parent_item_id, kind, description, quantity, unit_price_cents, discount_cents
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![
-            service_order_id,
-            validated.parent_item_id,
-            validated.kind.as_str(),
-            validated.description,
-            validated.quantity,
-            validated.unit_price_cents,
-            validated.discount_cents,
-        ],
-    )?;
+    insert_order_item(&tx, service_order_id, validated.parent_item_id, &validated)?;
 
     tx.execute(
         "UPDATE service_orders
@@ -859,8 +885,12 @@ pub fn update_service_order_item_db(
              description = ?3,
              quantity = ?4,
              unit_price_cents = ?5,
-             discount_cents = ?6
-         WHERE id = ?7",
+             discount_cents = ?6,
+             side = ?7,
+             position = ?8,
+             customer_supplied = ?9,
+             is_used = ?10
+         WHERE id = ?11",
         params![
             validated.parent_item_id,
             validated.kind.as_str(),
@@ -868,6 +898,10 @@ pub fn update_service_order_item_db(
             validated.quantity,
             validated.unit_price_cents,
             validated.discount_cents,
+            validated.details.side.map(ServiceSide::as_str),
+            validated.details.position.map(ServicePosition::as_str),
+            validated.details.customer_supplied,
+            validated.details.is_used,
             item_id,
         ],
     )?;
@@ -1439,6 +1473,7 @@ mod tests {
                     discount_cents: Some(0),
                     parent_item_id: None,
                     parent_item_index: None,
+                    details: ServiceOrderItemDetails::default(),
                 }],
             },
         )?;
@@ -1532,6 +1567,7 @@ mod tests {
                     discount_cents: Some(0),
                     parent_item_id: None,
                     parent_item_index: None,
+                    details: ServiceOrderItemDetails::default(),
                 }],
             },
         )?;
@@ -1551,6 +1587,7 @@ mod tests {
                 discount_cents: Some(500),
                 parent_item_id: None,
                 parent_item_index: None,
+                details: ServiceOrderItemDetails::default(),
             },
         )?;
         assert_ne!(added.order.updated_at, "2020-01-01T00:00:00.000Z");
@@ -1573,6 +1610,7 @@ mod tests {
                 discount_cents: Some(0),
                 parent_item_id: None,
                 parent_item_index: None,
+                details: ServiceOrderItemDetails::default(),
             },
         )?;
         assert_ne!(updated_item.order.updated_at, "2020-01-01T00:00:00.000Z");
@@ -1624,6 +1662,7 @@ mod tests {
                         discount_cents: None,
                         parent_item_id: None,
                         parent_item_index: None,
+                        details: ServiceOrderItemDetails::default(),
                     },
                     ServiceOrderItemInput {
                         kind: ServiceOrderItemKind::Part,
@@ -1633,6 +1672,7 @@ mod tests {
                         discount_cents: None,
                         parent_item_id: None,
                         parent_item_index: None,
+                        details: ServiceOrderItemDetails::default(),
                     },
                 ],
             },
@@ -1669,6 +1709,7 @@ mod tests {
                         discount_cents: Some(0),
                         parent_item_id: None,
                         parent_item_index: None,
+                        details: ServiceOrderItemDetails::default(),
                     },
                     ServiceOrderItemInput {
                         kind: ServiceOrderItemKind::Part,
@@ -1678,6 +1719,7 @@ mod tests {
                         discount_cents: Some(0),
                         parent_item_id: None,
                         parent_item_index: Some(0),
+                        details: ServiceOrderItemDetails::default(),
                     },
                     ServiceOrderItemInput {
                         kind: ServiceOrderItemKind::Part,
@@ -1687,6 +1729,7 @@ mod tests {
                         discount_cents: Some(0),
                         parent_item_id: None,
                         parent_item_index: None,
+                        details: ServiceOrderItemDetails::default(),
                     },
                 ],
             },
@@ -1722,6 +1765,7 @@ mod tests {
                         discount_cents: Some(2_000),
                         parent_item_id: None,
                         parent_item_index: None,
+                        details: ServiceOrderItemDetails::default(),
                     },
                     ServiceOrderItemInput {
                         kind: ServiceOrderItemKind::Part,
@@ -1731,6 +1775,7 @@ mod tests {
                         discount_cents: Some(0),
                         parent_item_id: None,
                         parent_item_index: Some(0),
+                        details: ServiceOrderItemDetails::default(),
                     },
                 ]),
             },
@@ -1766,6 +1811,7 @@ mod tests {
                         discount_cents: Some(0),
                         parent_item_id: None,
                         parent_item_index: None,
+                        details: ServiceOrderItemDetails::default(),
                     },
                     ServiceOrderItemInput {
                         kind: ServiceOrderItemKind::Part,
@@ -1775,6 +1821,7 @@ mod tests {
                         discount_cents: Some(0),
                         parent_item_id: None,
                         parent_item_index: Some(0),
+                        details: ServiceOrderItemDetails::default(),
                     },
                 ],
             },
@@ -1793,6 +1840,7 @@ mod tests {
                 discount_cents: None,
                 parent_item_id: Some(999_999),
                 parent_item_index: None,
+                details: ServiceOrderItemDetails::default(),
             },
         );
         assert!(bad_parent.is_err());
@@ -1808,6 +1856,7 @@ mod tests {
                 discount_cents: None,
                 parent_item_id: Some(svc_id),
                 parent_item_index: None,
+                details: ServiceOrderItemDetails::default(),
             },
         );
         assert!(svc_with_parent.is_err());
@@ -1866,6 +1915,7 @@ mod tests {
                     discount_cents: Some(0),
                     parent_item_id: None,
                     parent_item_index: None,
+                    details: ServiceOrderItemDetails::default(),
                 }],
             },
         )?;
@@ -2012,6 +2062,7 @@ mod tests {
                         discount_cents: Some(1_000),
                         parent_item_id: None,
                         parent_item_index: None,
+                        details: ServiceOrderItemDetails::default(),
                     },
                     ServiceOrderItemInput {
                         kind: ServiceOrderItemKind::Part,
@@ -2021,6 +2072,7 @@ mod tests {
                         discount_cents: Some(200),
                         parent_item_id: None,
                         parent_item_index: Some(0),
+                        details: ServiceOrderItemDetails::default(),
                     },
                     ServiceOrderItemInput {
                         kind: ServiceOrderItemKind::Part,
@@ -2030,6 +2082,7 @@ mod tests {
                         discount_cents: None,
                         parent_item_id: None,
                         parent_item_index: Some(0),
+                        details: ServiceOrderItemDetails::default(),
                     },
                     ServiceOrderItemInput {
                         kind: ServiceOrderItemKind::Part,
@@ -2039,6 +2092,7 @@ mod tests {
                         discount_cents: None,
                         parent_item_id: None,
                         parent_item_index: None,
+                        details: ServiceOrderItemDetails::default(),
                     },
                 ],
             },
@@ -2087,6 +2141,7 @@ mod tests {
                     discount_cents: None,
                     parent_item_id: None,
                     parent_item_index: None,
+                    details: ServiceOrderItemDetails::default(),
                 }],
             },
         )?;
@@ -2108,6 +2163,7 @@ mod tests {
                     discount_cents: None,
                     parent_item_id: None,
                     parent_item_index: None,
+                    details: ServiceOrderItemDetails::default(),
                 }],
             },
         )?;
@@ -2130,6 +2186,7 @@ mod tests {
                     discount_cents: None,
                     parent_item_id: None,
                     parent_item_index: None,
+                    details: ServiceOrderItemDetails::default(),
                 }],
             },
         )?;
@@ -2183,6 +2240,7 @@ mod tests {
             discount_cents: None,
             parent_item_id: None,
             parent_item_index: None,
+            details: ServiceOrderItemDetails::default(),
         }];
         if with_part {
             items.push(ServiceOrderItemInput {
@@ -2193,6 +2251,7 @@ mod tests {
                 discount_cents: None,
                 parent_item_id: None,
                 parent_item_index: Some(0),
+                details: ServiceOrderItemDetails::default(),
             });
         }
         let created = create_service_order_db(

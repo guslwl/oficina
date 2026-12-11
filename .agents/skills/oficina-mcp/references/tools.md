@@ -33,6 +33,8 @@ Endpoints auxiliares no mesmo host/porta:
 | | `canceled` | Cancelada |
 | `ServiceOrderItemKind` | `service` | Mão de obra / serviço |
 | | `part` | Peça / material |
+| `ServiceSide` | `right`, `left`, `both` | Direito, esquerdo ou ambos os lados |
+| `ServicePosition` | `front`, `rear` | Dianteiro ou traseiro |
 | `ServiceHistoryVehicleMatch` | `same_vehicle`, `same_model`, `same_brand`, `none` | Afinidade do histórico retornado por `search_service_history` |
 
 ---
@@ -49,7 +51,7 @@ Endpoints auxiliares no mesmo host/porta:
 | `get_vehicle` | `id*: integer` | Detalhes de um veículo **ativo** cujo cliente também esteja ativo. |
 | `lookup_vehicle_by_plate` | `plate*: string` | Consulta placa (`ABC1234`, `ABC-1234` ou `ABC1D23`) no cache local e integração externa (`found`, `not_found` ou `not_configured`). |
 | `list_service_orders` | `status?: ServiceOrderStatus`, `search?: string`, `includeArchived?: boolean` | Lista OS (`ServiceOrderListItem` com placa, cliente e `totalCents`). |
-| `get_service_order_detail` | `id*: integer` | Detalhes completos da OS (`order`, `vehicle`, `client`, `items`, `totals`). |
+| `get_service_order_detail` | `id*: integer` | Detalhes completos da OS (`order`, `vehicle`, `client`, `items`, `totals`). Os itens incluem `side`, `position`, `customerSupplied` e `isUsed`. |
 | `search_service_history` | `query*: string`, `vehicleId?: integer`, `excludeOrderId?: integer`, `limit?: integer` | Sugestões deduplicadas de serviços + peças vinculadas a partir de OS anteriores (`query` mínimo 2 caracteres; `limit` entre `1` e `50`, padrão `8`). |
 
 ---
@@ -91,12 +93,12 @@ Endpoints auxiliares no mesmo host/porta:
 ```json
 {
   "kind": "service",
-  "description": "Troca de óleo",
+  "description": "Troca dos amortecedores",
   "quantity": 1,
   "unitPriceCents": 18000,
   "discountCents": 0,
-  "parentItemId": null,
-  "parentItemIndex": null
+  "side": "both",
+  "position": "front"
 }
 ```
 
@@ -104,12 +106,37 @@ Endpoints auxiliares no mesmo host/porta:
 - `parentItemIndex` (0-based) só é válido para `kind: "part"` referenciando um item anterior no mesmo array com `kind: "service"`.
 - Não informe `parentItemId` e `parentItemIndex` ao mesmo tempo.
 
+#### Campos opcionais por tipo de item
+
+| Campo | Itens | Valores |
+| :--- | :--- | :--- |
+| `side` | Serviço | `right`, `left`, `both` ou `null`. |
+| `position` | Serviço | `front`, `rear` ou `null`. Pode ser preenchido independentemente do lado. |
+| `customerSupplied` | Peça | Booleano. `true` para peça fornecida pelo cliente. Padrão `false`. |
+| `isUsed` | Peça | Booleano. `true` para peça usada. Padrão `false`. |
+
+Exemplo de peça vinculada ao primeiro serviço do mesmo array `items`:
+
+```json
+{
+  "kind": "part",
+  "description": "Amortecedor dianteiro",
+  "quantity": 2,
+  "unitPriceCents": 0,
+  "parentItemIndex": 0,
+  "customerSupplied": true,
+  "isUsed": true
+}
+```
+
+As duas marcações podem ser usadas juntas. Qualquer uma delas gera um aviso de garantia para aquela peça. Em `update_service_order_item` ou ao reenviar `items` em `update_service_order`, consulte a OS e reenvie os campos de localização e de classificação que devem ser preservados. Use `null` para limpar lado ou posição e `false` para desmarcar a classificação de uma peça.
+
 ### Itens de Ordem de Serviço
 
 | Ferramenta | Parâmetros (`*` = obrigatório) | Regras e comportamento |
 | :--- | :--- | :--- |
-| `add_service_order_item` | `serviceOrderId*: integer`, `kind*: ServiceOrderItemKind`, `description*: string`, `quantity*: integer`, `unitPriceCents*: integer`, `discountCents?: integer`, `parentItemId?: integer` | Adiciona item à OS ativa e retorna `ServiceOrderDetail` atualizado. `parentItemId` só pode apontar para um `service` da mesma OS quando `kind == "part"`. |
-| `update_service_order_item` | `itemId*: integer`, `kind*: ServiceOrderItemKind`, `description*: string`, `quantity*: integer`, `unitPriceCents*: integer`, `discountCents?: integer`, `parentItemId?: integer` | Atualiza item existente. Não permite mudar um `service` para `part` se já houver peças vinculadas a ele. |
+| `add_service_order_item` | `serviceOrderId*: integer`, `kind*: ServiceOrderItemKind`, `description*: string`, `quantity*: integer`, `unitPriceCents*: integer`, `discountCents?: integer`, `parentItemId?: integer`, campos opcionais por tipo de item | Adiciona item à OS ativa e retorna `ServiceOrderDetail` atualizado. `parentItemId` só pode apontar para um `service` da mesma OS quando `kind == "part"`. |
+| `update_service_order_item` | `itemId*: integer`, `kind*: ServiceOrderItemKind`, `description*: string`, `quantity*: integer`, `unitPriceCents*: integer`, `discountCents?: integer`, `parentItemId?: integer`, campos opcionais por tipo de item | Atualiza item existente. Não permite mudar um `service` para `part` se já houver peças vinculadas a ele. |
 | `remove_service_order_item` | `itemId*: integer` | Remove o item e retorna `ServiceOrderDetail`. **Atenção:** remover um `service` remove em cascata todas as peças (`part`) vinculadas a ele (`ON DELETE CASCADE`). |
 
 ---

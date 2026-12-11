@@ -1,4 +1,4 @@
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 
 pub const MIGRATION_V1_SQL: &str = r"
 CREATE TABLE IF NOT EXISTS clients (
@@ -104,4 +104,15 @@ ALTER TABLE service_order_items
 
 CREATE INDEX IF NOT EXISTS idx_service_order_items_parent_item_id
     ON service_order_items(parent_item_id);
+";
+
+pub const MIGRATION_V3_SQL: &str = r"
+ALTER TABLE service_order_items ADD COLUMN side TEXT
+    CHECK (side IS NULL OR (kind = 'service' AND side IN ('right', 'left', 'both')));
+ALTER TABLE service_order_items ADD COLUMN position TEXT
+    CHECK (position IS NULL OR (kind = 'service' AND position IN ('front', 'rear')));
+ALTER TABLE service_order_items ADD COLUMN customer_supplied INTEGER NOT NULL DEFAULT 0
+    CHECK (customer_supplied = 0 OR (kind = 'part' AND customer_supplied = 1));
+ALTER TABLE service_order_items ADD COLUMN is_used INTEGER NOT NULL DEFAULT 0
+    CHECK (is_used = 0 OR (kind = 'part' AND is_used = 1));
 ";

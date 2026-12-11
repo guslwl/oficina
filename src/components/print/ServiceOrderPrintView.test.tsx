@@ -92,6 +92,28 @@ const SAMPLE_DETAIL: ServiceOrderDetail = {
 };
 
 describe("ServiceOrderPrintView", () => {
+  it.each(PRINT_LAYOUT_OPTIONS)("prints item details in $label", ({ id: layout }) => {
+    const [service, part] = SAMPLE_DETAIL.items;
+    const detail: ServiceOrderDetail = {
+      ...SAMPLE_DETAIL,
+      items: [
+        { ...service, side: "both" },
+        { ...part, parentItemId: service.id, customerSupplied: true, isUsed: true },
+        { ...part, id: 3, description: "Peça avulsa usada", isUsed: true },
+        { ...part, id: 4, description: "Peça avulsa sem marcação" },
+      ],
+    };
+
+    render(<ServiceOrderPrintView detail={detail} workshop={SAMPLE_WORKSHOP} layout={layout} />);
+
+    expect(screen.getByText("Ambos os lados")).toBeInTheDocument();
+    expect(screen.getByText("Peça fornecida pelo cliente · Peça usada")).toBeInTheDocument();
+    expect(screen.getByText("Peça usada")).toBeInTheDocument();
+    expect(
+      screen.getAllByText("Esta peça não será coberta pela garantia da oficina."),
+    ).toHaveLength(2);
+  });
+
   it("renders workshop header, OS data, client/vehicle, items, discounts, totals, footerNotes, and print timestamp without Tipo or signatures", () => {
     render(
       <ServiceOrderPrintView

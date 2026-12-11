@@ -594,6 +594,32 @@ describe("Portal Mobile Black-Box Acceptance & Regression Tests", () => {
   });
 
   describe("ShareSheet, WhatsApp Summary & Real jsPDF Generation", () => {
+    it("includes location and the warranty warning next to each marked part in both exports", async () => {
+      const detail = makeOrderDetail(42);
+      detail.items[0].side = "both";
+      detail.items[0].position = "front";
+      detail.items[1].customerSupplied = true;
+      detail.items[1].isUsed = true;
+      detail.items[2].isUsed = true;
+      const warning = "Esta peça não será coberta pela garantia da oficina.";
+      const location = "Ambos os lados · Dianteiro";
+      const summary = formatServiceOrderWhatsAppSummary(detail, MOCK_WORKSHOP);
+
+      expect(summary).toContain(location);
+      expect(summary).toMatch(
+        /Jogo de pastilhas cerâmicas[^\n]*\n\s+\*Aviso de garantia\* \(Peça fornecida pelo cliente · Peça usada\)/,
+      );
+      expect(summary).toMatch(
+        /Fluido de freio DOT 4[^\n]*\n\s+\*Aviso de garantia\* \(Peça usada\)/,
+      );
+      expect(summary.split(warning)).toHaveLength(3);
+
+      const { file } = generateServiceOrderPdf(detail, MOCK_WORKSHOP);
+      const pdf = new TextDecoder("latin1").decode(await file.arrayBuffer());
+      expect(pdf).toContain(location);
+      expect(pdf.split(warning)).toHaveLength(3);
+    });
+
     it("formats WhatsApp summary accurately via formatServiceOrderWhatsAppSummary", () => {
       const detail = makeOrderDetail(42);
       const summary = formatServiceOrderWhatsAppSummary(detail, MOCK_WORKSHOP);

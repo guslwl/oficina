@@ -9,6 +9,15 @@ export type ServiceOrderStatus =
   | "canceled";
 
 export type ServiceOrderItemKind = "service" | "part";
+export type ServiceSide = "right" | "left" | "both";
+export type ServicePosition = "front" | "rear";
+
+export interface ServiceOrderItemDetails {
+  side?: ServiceSide | null;
+  position?: ServicePosition | null;
+  customerSupplied?: boolean;
+  isUsed?: boolean;
+}
 
 export interface ServiceOrder {
   id: number;
@@ -25,7 +34,7 @@ export interface ServiceOrder {
   archivedAt: string | null;
 }
 
-export interface ServiceOrderItem {
+export interface ServiceOrderItem extends ServiceOrderItemDetails {
   id: number;
   serviceOrderId: number;
   parentItemId?: number | null;
@@ -36,7 +45,7 @@ export interface ServiceOrderItem {
   discountCents: number;
 }
 
-export interface ServiceOrderItemInput {
+export interface ServiceOrderItemInput extends ServiceOrderItemDetails {
   kind: ServiceOrderItemKind;
   description: string;
   quantity: number;

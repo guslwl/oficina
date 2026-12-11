@@ -3,6 +3,8 @@ import type {
   ServiceOrderItem,
   ServiceOrderItemInput,
   ServiceOrderTotals,
+  ServicePosition,
+  ServiceSide,
 } from "../../types/serviceOrder";
 import {
   centsToInputValue,
@@ -16,6 +18,8 @@ export interface DraftPartRow {
   quantity: string;
   unitPrice: string;
   discount: string;
+  customerSupplied?: boolean;
+  isUsed?: boolean;
 }
 
 export interface DraftServiceGroup {
@@ -24,6 +28,8 @@ export interface DraftServiceGroup {
   laborPrice: string;
   discount: string;
   parts: DraftPartRow[];
+  side?: ServiceSide | null;
+  position?: ServicePosition | null;
 }
 
 export interface DraftItemsState {
@@ -103,6 +109,15 @@ export function groupOrderItems(items: ServiceOrderItem[]): GroupedServiceOrderI
 
 export function itemsToDraftState(items: ServiceOrderItem[]): DraftItemsState {
   const { serviceGroups, standaloneParts } = groupOrderItems(items);
+  const toDraftPart = (part: ServiceOrderItem): DraftPartRow => ({
+    localKey: nextLocalKey(`part-${part.id}`),
+    description: part.description,
+    quantity: String(part.quantity),
+    unitPrice: centsToInputValue(part.unitPriceCents),
+    discount: centsToInputValue(part.discountCents),
+    customerSupplied: part.customerSupplied ?? false,
+    isUsed: part.isUsed ?? false,
+  });
 
   return {
     services: serviceGroups.map(({ service, parts }) => ({
@@ -110,21 +125,11 @@ export function itemsToDraftState(items: ServiceOrderItem[]): DraftItemsState {
       description: service.description,
       laborPrice: centsToInputValue(service.quantity * service.unitPriceCents),
       discount: centsToInputValue(service.discountCents),
-      parts: parts.map((part) => ({
-        localKey: nextLocalKey(`part-${part.id}`),
-        description: part.description,
-        quantity: String(part.quantity),
-        unitPrice: centsToInputValue(part.unitPriceCents),
-        discount: centsToInputValue(part.discountCents),
-      })),
+      side: service.side ?? null,
+      position: service.position ?? null,
+      parts: parts.map(toDraftPart),
     })),
-    standaloneParts: standaloneParts.map((part) => ({
-      localKey: nextLocalKey(`part-${part.id}`),
-      description: part.description,
-      quantity: String(part.quantity),
-      unitPrice: centsToInputValue(part.unitPriceCents),
-      discount: centsToInputValue(part.discountCents),
-    })),
+    standaloneParts: standaloneParts.map(toDraftPart),
   };
 }
 
@@ -158,6 +163,8 @@ function parsePartRow(
     discountCents,
     parentItemId: null,
     parentItemIndex,
+    ...(part.customerSupplied && { customerSupplied: true }),
+    ...(part.isUsed && { isUsed: true }),
   };
 }
 
@@ -169,6 +176,8 @@ export function draftStateToItemInputs(draft: DraftItemsState): ServiceOrderItem
       draft.services.length === 1 &&
       svc.description.trim() === "" &&
       svc.parts.length === 0 &&
+      !svc.side &&
+      !svc.position &&
       parseCurrencyToCents(svc.laborPrice) === 0 &&
       parseCurrencyToCents(svc.discount) === 0;
 
@@ -203,6 +212,8 @@ export function draftStateToItemInputs(draft: DraftItemsState): ServiceOrderItem
       discountCents,
       parentItemId: null,
       parentItemIndex: null,
+      ...(svc.side && { side: svc.side }),
+      ...(svc.position && { position: svc.position }),
     });
 
     for (const part of svc.parts) {

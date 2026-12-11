@@ -15,7 +15,8 @@ use oficina_lib::models::client::ClientInput;
 use oficina_lib::models::mcp::UpdateMcpSettingsInput;
 use oficina_lib::models::portal::{DEFAULT_PORTAL_PORT, UpdatePortalSettingsInput};
 use oficina_lib::models::service_order::{
-    CreateServiceOrderInput, ServiceOrderItemInput, ServiceOrderItemKind, ServiceOrderStatus,
+    CreateServiceOrderInput, ServiceOrderItemDetails, ServiceOrderItemInput, ServiceOrderItemKind,
+    ServiceOrderStatus,
 };
 use oficina_lib::models::settings::UpdateWorkshopSettingsInput;
 use oficina_lib::models::vehicle::VehicleInput;
@@ -140,6 +141,7 @@ fn seed_workshop_db(order_count: usize) -> Result<DbState, Box<dyn std::error::E
                         discount_cents: None,
                         parent_item_id: None,
                         parent_item_index: None,
+                        details: ServiceOrderItemDetails::default(),
                     },
                     ServiceOrderItemInput {
                         kind: ServiceOrderItemKind::Part,
@@ -149,6 +151,7 @@ fn seed_workshop_db(order_count: usize) -> Result<DbState, Box<dyn std::error::E
                         discount_cents: None,
                         parent_item_id: None,
                         parent_item_index: Some(0),
+                        details: ServiceOrderItemDetails::default(),
                     },
                 ],
             },
