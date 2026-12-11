@@ -1,5 +1,6 @@
 import { Plus, PlusSquare, Trash2, X } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useCapitalizationOnBlur } from "../../hooks/useCapitalizationOnBlur";
 import type { ServiceHistorySuggestion } from "../../types/serviceOrder";
 import { formatCurrencyCents } from "../../utils/money";
 import { Button } from "../ui/Button";
@@ -56,6 +57,8 @@ function PartRowEditor({
   onChange,
   onRemove,
 }: PartRowEditorProps) {
+  const descriptionId = `part-desc-${part.localKey}`;
+  const { recordEdit, applyOnBlur } = useCapitalizationOnBlur(changeDescription);
   const lineNetCents = computeDraftPartNetCents(part);
   const branchClass = isTreeBranch
     ? "relative before:pointer-events-none before:absolute before:-left-3.5 before:top-1/2 before:h-0.5 before:w-3.5 before:bg-slate-200"
@@ -64,24 +67,34 @@ function PartRowEditor({
     ? `Remover peça ${part.description.trim()}`
     : `Remover peça ${partIndex + 1}`;
 
+  function changeDescription(description: string) {
+    onChange({ ...part, description });
+  }
+
   return (
     <div
       className={`${branchClass} grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2 ${PART_GRID_COLS} md:items-center`.trim()}
     >
       <div>
         <label
-          htmlFor={`part-desc-${part.localKey}`}
+          htmlFor={descriptionId}
           className="mb-1 block text-xs font-medium text-slate-600 md:sr-only"
         >
           Peça
         </label>
         <input
-          id={`part-desc-${part.localKey}`}
+          id={descriptionId}
           ref={(el) => registerInputRef(part.localKey, el)}
           type="text"
+          autoComplete="off"
+          spellCheck
           value={part.description}
           disabled={disabled}
-          onChange={(e) => onChange({ ...part, description: e.target.value })}
+          onChange={(e) => {
+            recordEdit(e.currentTarget.value);
+            changeDescription(e.currentTarget.value);
+          }}
+          onBlur={(e) => applyOnBlur(e.currentTarget.value)}
           onKeyDown={preventEnterSubmit}
           placeholder="Nome da peça..."
           className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500"
@@ -99,6 +112,7 @@ function PartRowEditor({
           <input
             id={`part-qty-${part.localKey}`}
             type="number"
+            autoComplete="off"
             min={1}
             value={part.quantity}
             disabled={disabled}

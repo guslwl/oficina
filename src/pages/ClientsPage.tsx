@@ -28,6 +28,7 @@ import type { Client, ClientInput } from "../types/client";
 import { AppError } from "../types/error";
 import type { NavigateHandler, ScreenNavigationContext } from "../types/navigation";
 import type { VehicleWithClient } from "../types/vehicle";
+import { capitalizeEditedFieldWords } from "../utils/capitalizeFieldWords";
 import {
   formatCpfCnpj,
   formatInteger,
@@ -397,7 +398,7 @@ export function ClientsPage({
     }
 
     const input: ClientInput = {
-      name: form.name.trim(),
+      name: capitalizeEditedFieldWords(form.name, initialForm.name).trim(),
       phone: formatPhone(form.phone),
       document: toOptionalTrimmed(formatCpfCnpj(form.document)),
       email: toOptionalTrimmed(form.email),
@@ -552,6 +553,7 @@ export function ClientsPage({
           />
           <input
             type="search"
+            autoComplete="off"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar por nome, telefone, CPF/CNPJ ou e-mail..."
@@ -823,6 +825,7 @@ export function ClientsPage({
             label="Nome *"
             value={form.name}
             onChange={(e) => updateFormField("name", e.target.value)}
+            onApplyCapitalization={(name) => updateFormField("name", name)}
             placeholder="Nome completo ou razão social"
             error={fieldErrors.name}
             disabled={saving}
@@ -873,6 +876,8 @@ export function ClientsPage({
             <textarea
               id="client-notes"
               rows={3}
+              autoComplete="off"
+              spellCheck
               value={form.notes}
               onChange={(e) => updateFormField("notes", e.target.value)}
               placeholder="Anotações adicionais sobre o cliente..."

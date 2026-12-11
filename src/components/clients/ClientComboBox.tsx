@@ -3,6 +3,7 @@ import { type KeyboardEvent, useMemo, useState } from "react";
 import { createClient } from "../../api/clients";
 import type { Client } from "../../types/client";
 import { AppError } from "../../types/error";
+import { capitalizeFieldWords } from "../../utils/capitalizeFieldWords";
 import {
   formatCpfCnpj,
   formatPhone,
@@ -139,6 +140,11 @@ function InlineClientCreatePanel({
     });
   }
 
+  function changeName(name: string) {
+    setName(name);
+    clearFieldError("name");
+  }
+
   async function handleCreate() {
     if (saving) {
       return;
@@ -155,7 +161,7 @@ function InlineClientCreatePanel({
     setSaving(true);
     try {
       const created = await createClient({
-        name: name.trim(),
+        name: capitalizeFieldWords(name).trim(),
         phone: formatPhone(phone),
         document: toOptionalTrimmed(formatCpfCnpj(document)),
         email: toOptionalTrimmed(email),
@@ -230,10 +236,8 @@ function InlineClientCreatePanel({
       <Input
         label="Nome *"
         value={name}
-        onChange={(e) => {
-          setName(e.target.value);
-          clearFieldError("name");
-        }}
+        onChange={(e) => changeName(e.target.value)}
+        onApplyCapitalization={changeName}
         onKeyDown={handleFieldKeyDown}
         placeholder="Nome completo ou razão social"
         error={fieldErrors.name}

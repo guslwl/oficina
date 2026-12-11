@@ -1,5 +1,5 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import App from "./App";
@@ -630,6 +630,9 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const addressInput = within(settingsDialog).getByLabelText("Endereço");
     const phoneInput = within(settingsDialog).getByLabelText("Telefone");
     const emailInput = within(settingsDialog).getByLabelText("E-mail");
+    for (const field of [legalInput, tradeInput, cnpjInput, addressInput, phoneInput, emailInput]) {
+      expect(field).toHaveAttribute("autocomplete", "off");
+    }
 
     await user.clear(legalInput);
     await user.type(legalInput, "Auto Mecânica Horizonte Ltda");
@@ -660,8 +663,11 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
 
     await user.click(screen.getByRole("button", { name: "Novo Cliente" }));
     const clientDialog = screen.getByRole("dialog", { name: "Novo Cliente" });
-    await user.type(within(clientDialog).getByLabelText("Nome *"), "Roberto Almeida");
+    const nameInput = within(clientDialog).getByLabelText("Nome *");
+    await user.type(nameInput, "roberto almeida");
+    expect(nameInput).toHaveValue("roberto almeida");
     await user.type(within(clientDialog).getByLabelText("Telefone"), "(11) 96666-5555");
+    expect(nameInput).toHaveValue("Roberto Almeida");
     await user.type(within(clientDialog).getByLabelText("CPF/CNPJ"), "111.444.777-35");
     await user.click(within(clientDialog).getByRole("button", { name: "Cadastrar Cliente" }));
 
@@ -759,17 +765,23 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const createOsDialog = screen.getByRole("dialog", { name: "Nova Ordem de Serviço" });
     await user.click(within(createOsDialog).getByLabelText("Veículo *"));
     await user.click(within(createOsDialog).getByRole("option", { name: /ABC1D23/i }));
-    await user.type(
-      within(createOsDialog).getByLabelText("Descrição / Solicitação *"),
-      "Troca de freios e alinhamento",
-    );
-    await user.type(
-      within(createOsDialog).getByLabelText("Diagnóstico inicial"),
-      "Pastilhas no limite mínimo",
-    );
+    const descriptionInput = within(createOsDialog).getByLabelText("Descrição / Solicitação *");
+    expect(descriptionInput).toHaveAttribute("autocomplete", "off");
+    expect(descriptionInput).toHaveAttribute("spellcheck", "true");
+    await user.type(descriptionInput, "troca de freios: lado esquerdo");
+    const diagnosisInput = within(createOsDialog).getByLabelText("Diagnóstico inicial");
+    expect(diagnosisInput).toHaveAttribute("spellcheck", "true");
+    await user.type(diagnosisInput, "Pastilhas no limite mínimo");
+    expect(descriptionInput).toHaveValue("Troca de Freios: lado Esquerdo");
+    expect(diagnosisInput).toHaveValue("Pastilhas no limite mínimo");
 
     // First service
-    await user.type(within(createOsDialog).getByLabelText("Serviço"), "Mão de obra freios");
+    const serviceInput = within(createOsDialog).getByLabelText("Serviço");
+    expect(serviceInput).toHaveAttribute("spellcheck", "true");
+    await user.type(serviceInput, "mão de obra (freios dianteiros)");
+    expect(serviceInput).toHaveValue("mão de obra (freios dianteiros)");
+    await user.tab();
+    expect(serviceInput).toHaveValue("Mão de Obra (freios dianteiros)");
     const laborInput = within(createOsDialog).getByLabelText("Mão de obra (R$)");
     await user.clear(laborInput);
     await user.type(laborInput, "200,00");
@@ -781,11 +793,16 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     await user.click(
       within(createOsDialog).getByRole("button", { name: /Adicionar peça ao serviço 1/i }),
     );
-    await user.type(within(createOsDialog).getByLabelText("Peça"), "Jogo de pastilhas");
+    const partDescriptionInput = within(createOsDialog).getByLabelText("Peça");
+    expect(partDescriptionInput).toHaveAttribute("autocomplete", "off");
+    expect(partDescriptionInput).toHaveAttribute("spellcheck", "true");
+    await user.type(partDescriptionInput, "jogo de pastilhas com sensor");
     const partQtyInput = within(createOsDialog).getByLabelText("Qtd");
     await user.clear(partQtyInput);
     await user.type(partQtyInput, "2");
+    expect(partDescriptionInput).toHaveValue("Jogo de Pastilhas com Sensor");
     const partUnitInput = within(createOsDialog).getByLabelText("Unit. (R$)");
+    expect(partUnitInput).toHaveAttribute("autocomplete", "off");
     await user.clear(partUnitInput);
     await user.type(partUnitInput, "75,00");
 
@@ -793,10 +810,10 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const osDiscountInput = within(createOsDialog).getByLabelText("Desconto geral da OS (R$)");
     await user.clear(osDiscountInput);
     await user.type(osDiscountInput, "10,00");
-    await user.type(
-      within(createOsDialog).getByLabelText(/Observações de rodapé/i),
-      "Garantia de 90 dias para serviços.",
-    );
+    const footerInput = within(createOsDialog).getByLabelText(/Observações de rodapé/i);
+    expect(footerInput).toHaveAttribute("autocomplete", "off");
+    expect(footerInput).toHaveAttribute("spellcheck", "true");
+    await user.type(footerInput, "Garantia de 90 dias para serviços.");
 
     // Live total preview: (200 - 20) + (2 * 75) - 10 = 180 + 150 - 10 = 320,00
     expect(within(createOsDialog).getByText(/320,00/)).toBeInTheDocument();
@@ -816,8 +833,20 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     }
 
     const editOsDialog = await screen.findByRole("dialog", { name: /Ordem de Serviço #11/i });
+    const editDescriptionInput = within(editOsDialog).getByLabelText<HTMLInputElement>(
+      "Descrição / Solicitação *",
+    );
+    expect(editDescriptionInput).toHaveValue("Troca de Freios: lado Esquerdo");
     await user.selectOptions(within(editOsDialog).getByLabelText("Status *"), "completed");
-    await user.click(within(editOsDialog).getByRole("button", { name: "Salvar alterações" }));
+    await user.clear(editDescriptionInput);
+    await user.type(editDescriptionInput, "troca de freios com alinhamento");
+    expect(editDescriptionInput).toHaveFocus();
+    const editForm = editDescriptionInput.form;
+    if (!editForm) throw new Error("Formulário de edição da OS não encontrado.");
+    fireEvent.submit(editForm);
+    await waitFor(() => {
+      expect(editDescriptionInput).toHaveValue("Troca de Freios com Alinhamento");
+    });
 
     // Open Print / PDF directly from edit modal
     await user.click(within(editOsDialog).getByRole("button", { name: /Imprimir \/ PDF/i }));
@@ -830,8 +859,8 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     expect(within(printDialog).getByText("Concluída")).toBeInTheDocument();
     expect(within(printDialog).getByText("Mariana Costa")).toBeInTheDocument();
     expect(within(printDialog).getByText("ABC1D23")).toBeInTheDocument();
-    expect(within(printDialog).getByText("Mão de obra freios")).toBeInTheDocument();
-    expect(within(printDialog).getByText("Jogo de pastilhas")).toBeInTheDocument();
+    expect(within(printDialog).getByText("Mão de Obra (freios dianteiros)")).toBeInTheDocument();
+    expect(within(printDialog).getByText("Jogo de Pastilhas com Sensor")).toBeInTheDocument();
     expect(
       within(printDialog).getByText(/Garantia de 90 dias para serviços\./),
     ).toBeInTheDocument();
@@ -913,11 +942,12 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     expect(within(createOsDialog).getByLabelText("Placa *")).toHaveValue("BRA2E19");
 
     const nestedClientInput = within(createOsDialog).getByLabelText("Cliente *");
-    await user.type(nestedClientInput, "Fernanda Lima");
+    await user.type(nestedClientInput, "fernanda lima");
     await user.click(
       within(createOsDialog).getByRole("option", { name: /Cadastrar cliente "Fernanda Lima"/i }),
     );
-    await user.click(within(createOsDialog).getByRole("button", { name: "Salvar Cliente" }));
+    await user.click(within(createOsDialog).getByLabelText("Nome *"));
+    await user.keyboard("{Enter}");
 
     expect(await within(createOsDialog).findByDisplayValue("Fernanda Lima")).toBeInTheDocument();
 
@@ -980,16 +1010,16 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const services = within(createOsDialog).getAllByLabelText("Serviço");
     expect(services).toHaveLength(2);
     expect(services[1]).toHaveFocus();
-    expect(description).toHaveValue("Troca de óleo");
+    expect(description).toHaveValue("Troca de Óleo");
     await user.type(services[1], "Alinhamento");
-    expect(description).toHaveValue("Troca de óleo; Alinhamento");
+    expect(description).toHaveValue("Troca de Óleo; Alinhamento");
 
     await user.keyboard("{Alt>}s{/Alt}");
     const thirdService = within(createOsDialog).getAllByLabelText("Serviço")[2];
     await user.type(thirdService, "Balanceamento");
-    expect(description).toHaveValue("Troca de óleo; Alinhamento; Balanceamento");
+    expect(description).toHaveValue("Troca de Óleo; Alinhamento; Balanceamento");
     await user.click(within(createOsDialog).getByRole("button", { name: "Remover serviço 3" }));
-    expect(description).toHaveValue("Troca de óleo; Alinhamento");
+    expect(description).toHaveValue("Troca de Óleo; Alinhamento");
 
     // Alt+A adds a standalone part and auto-focuses it
     await user.keyboard("{Alt>}a{/Alt}");
@@ -1008,7 +1038,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     expect(await screen.findByText("#11")).toBeInTheDocument();
     expect(state.items.filter((i) => i.serviceOrderId === 11)).toHaveLength(4);
     expect(state.orders.find((order) => order.id === 11)?.description).toBe(
-      "Troca de óleo; Alinhamento",
+      "Troca de Óleo; Alinhamento",
     );
 
     // Reopen OS #11 in Edit modal and confirm grouping & edit persistence
@@ -1029,11 +1059,11 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const printDialog = await screen.findByRole("dialog", {
       name: /Visualização de Impressão — OS #11/i,
     });
-    expect(within(printDialog).getByText("Troca de óleo")).toBeInTheDocument();
+    expect(within(printDialog).getByText("Troca de Óleo")).toBeInTheDocument();
     expect(within(printDialog).getByText("Óleo 5W30")).toBeInTheDocument();
     expect(within(printDialog).getByText("Alinhamento")).toBeInTheDocument();
     expect(within(printDialog).getByText("Peças avulsas")).toBeInTheDocument();
-    expect(within(printDialog).getByText("Palheta avulsa")).toBeInTheDocument();
+    expect(within(printDialog).getByText("Palheta Avulsa")).toBeInTheDocument();
   }, 15000);
 
   it("allows viewing and unarchiving archived records across Clientes, Veículos, and Ordens de Serviço with conflict feedback", async () => {
@@ -1336,9 +1366,9 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const printDialog = await screen.findByRole("dialog", {
       name: /Visualização de Impressão — OS #10/i,
     });
-    expect(within(printDialog).getByText("Inspeção atualizada para impressão")).toBeInTheDocument();
+    expect(within(printDialog).getByText("Inspeção Atualizada para Impressão")).toBeInTheDocument();
     expect(state.orders.find((o) => o.id === 10)?.description).toBe(
-      "Inspeção atualizada para impressão",
+      "Inspeção Atualizada para Impressão",
     );
 
     // Escape closes ONLY the topmost Print modal, keeping Edit modal open
@@ -1394,6 +1424,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     );
 
     const serviceInput = within(dialog).getByLabelText("Serviço");
+    expect(serviceInput).toHaveAttribute("autocomplete", "off");
     await user.type(serviceInput, "Troca de óleo");
 
     const suggestion = await within(dialog).findByRole("option", {
@@ -1405,7 +1436,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
 
     expect(serviceInput).toHaveValue("Troca de óleo do motor");
     expect(within(dialog).getByLabelText("Descrição / Solicitação *")).toHaveValue(
-      "Manutenção rápida",
+      "Manutenção Rápida",
     );
     expect(within(dialog).getByLabelText("Mão de obra (R$)")).toHaveValue("110,00");
     expect(within(dialog).getByLabelText("Peça")).toHaveValue("Óleo 5W30");

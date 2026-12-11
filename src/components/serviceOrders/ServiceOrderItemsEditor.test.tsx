@@ -145,11 +145,11 @@ describe("ServiceOrderItemsEditor & draft helpers", () => {
 
     const confirmAlert = screen.getByRole("alert");
     expect(confirmAlert).toHaveTextContent("Remover serviço e 1 peça?");
-    expect(screen.getByLabelText("Serviço")).toHaveValue("Revisão de freios");
+    expect(screen.getByLabelText("Serviço")).toHaveValue("Revisão de Freios");
 
     await user.click(within(confirmAlert).getByRole("button", { name: "Cancelar" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Serviço")).toHaveValue("Revisão de freios");
+    expect(screen.getByLabelText("Serviço")).toHaveValue("Revisão de Freios");
 
     await user.click(screen.getByRole("button", { name: /Remover serviço 1/i }));
     await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Confirmar" }));
@@ -465,6 +465,7 @@ describe("ServiceOrderItemsEditor & draft helpers", () => {
 
       // ArrowDown opens/highlights and Enter imports
       await user.keyboard("{ArrowDown}{Enter}");
+      await user.tab();
       expect(svcInput).toHaveValue("Revisão de freios");
       expect(screen.getByLabelText("Peça")).toHaveValue("Pastilha dianteira");
       expect(handleSubmit).not.toHaveBeenCalled();

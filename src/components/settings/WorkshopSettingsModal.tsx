@@ -27,6 +27,7 @@ import type {
   WorkshopSettings,
 } from "../../types/settings";
 import type { IntegrationBalance } from "../../types/vehicle";
+import { capitalizeEditedFieldWords } from "../../utils/capitalizeFieldWords";
 import {
   formatCpfCnpj,
   formatPhone,
@@ -429,6 +430,16 @@ export function WorkshopSettingsModal({
     });
   }
 
+  function changeLegalName(name: string) {
+    setLegalName(name);
+    clearFieldError("legalName");
+  }
+
+  function changeTradeName(name: string) {
+    setTradeName(name);
+    clearFieldError("tradeName");
+  }
+
   function handleRequestClose() {
     if (saving) {
       return;
@@ -657,8 +668,10 @@ export function WorkshopSettingsModal({
     const formattedPhone = trimmedPhone ? formatPhone(trimmedPhone) : "";
 
     const input: UpdateWorkshopSettingsInput = {
-      legalName: trimmedLegalName,
-      tradeName: toOptionalTrimmed(tradeName),
+      legalName: capitalizeEditedFieldWords(trimmedLegalName, initialBaseline.legalName),
+      tradeName: toOptionalTrimmed(
+        capitalizeEditedFieldWords(currentNormalized.tradeName, initialBaseline.tradeName),
+      ),
       cnpj: formattedCnpj,
       address: address.trim(),
       phone: formattedPhone,
@@ -669,7 +682,10 @@ export function WorkshopSettingsModal({
     try {
       try {
         const updated = await updateWorkshopSettings(input);
-        setInitialBaseline(normalizeSnapshot(settingsToSnapshot(updated)));
+        const saved = normalizeSnapshot(settingsToSnapshot(updated));
+        setLegalName(saved.legalName);
+        setTradeName(saved.tradeName);
+        setInitialBaseline(saved);
         onSaved(updated);
       } catch (error) {
         if (error instanceof AppError) {
@@ -824,12 +840,9 @@ export function WorkshopSettingsModal({
               <Input
                 label="Razão Social *"
                 value={legalName}
-                onChange={(e) => {
-                  setLegalName(e.target.value);
-                  clearFieldError("legalName");
-                }}
+                onChange={(e) => changeLegalName(e.target.value)}
+                onApplyCapitalization={changeLegalName}
                 placeholder="Ex.: Auto Mecânica Silva Ltda"
-                autoComplete="organization"
                 error={fieldErrors.legalName}
                 disabled={saving}
                 required
@@ -839,12 +852,9 @@ export function WorkshopSettingsModal({
             <Input
               label="Nome Fantasia"
               value={tradeName}
-              onChange={(e) => {
-                setTradeName(e.target.value);
-                clearFieldError("tradeName");
-              }}
+              onChange={(e) => changeTradeName(e.target.value)}
+              onApplyCapitalization={changeTradeName}
               placeholder="Ex.: Oficina do Silva"
-              autoComplete="organization"
               error={fieldErrors.tradeName}
               disabled={saving}
             />
@@ -859,7 +869,6 @@ export function WorkshopSettingsModal({
               onBlur={() => setCnpj((prev) => formatCpfCnpj(prev))}
               placeholder="00.000.000/0001-00"
               inputMode="numeric"
-              autoComplete="off"
               error={fieldErrors.cnpj}
               disabled={saving}
             />
@@ -868,12 +877,12 @@ export function WorkshopSettingsModal({
               <Input
                 label="Endereço"
                 value={address}
+                spellCheck
                 onChange={(e) => {
                   setAddress(e.target.value);
                   clearFieldError("address");
                 }}
                 placeholder="Rua, número, bairro, cidade - UF"
-                autoComplete="street-address"
                 error={fieldErrors.address}
                 disabled={saving}
               />
@@ -890,7 +899,6 @@ export function WorkshopSettingsModal({
               onBlur={() => setPhone((prev) => formatPhone(prev))}
               placeholder="(11) 99999-9999"
               inputMode="tel"
-              autoComplete="tel"
               error={fieldErrors.phone}
               disabled={saving}
             />
@@ -905,7 +913,6 @@ export function WorkshopSettingsModal({
               }}
               placeholder="contato@oficina.com.br"
               inputMode="email"
-              autoComplete="email"
               error={fieldErrors.email}
               disabled={saving}
             />
