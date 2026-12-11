@@ -7,29 +7,25 @@ Sistema desktop de gestão para oficinas mecânicas. Controle ordens de serviço
 ## Recursos
 
 - **Ordens de serviço** com serviços, peças vinculadas, desconto, prazo e status (aberta, em andamento, aguardando peças, concluída, cancelada).
-- **Clientes e veículos** com arquivamento, busca e histórico por placa.
-- **Painel** com indicadores do dia e ordens atrasadas.
-- **Impressão A4** em 3 layouts (clássico, cartões e minimalista), com cabeçalho da mecânica configurável.
-- **Consulta de placa** (API Simples) para preencher marca, modelo, ano e cor, com cache e alerta de saldo.
+- **Consulta de placa** Integração com a [API Simples](simplesapi.com.br) para preencher marca, modelo, ano e cor, com cache e alerta de saldo.
 - **Histórico e autocompletar**: reaproveita serviços e peças de ordens anteriores.
-- **Multi-banco**: bases SQLite locais com extensão `.oficina` e abertura de bases existentes `.db`, `.sqlite` e `.sqlite3` pela barra lateral.
-- **Portal mobile**: consulta de OS somente leitura pelo celular, protegida por senha, instalável como PWA, com compartilhamento em PDF ou resumo para WhatsApp. Acesso externo via túnel Cloudflare.
+- **Multi-banco**: bases SQLite locais com extensão `.oficina`
+- **Portal mobile**: consulta de OS pelo celular, protegida por senha, instalável como PWA, com compartilhamento em PDF ou resumo para WhatsApp.
 - **Servidor MCP embutido**: expõe 26 ferramentas para assistentes de IA operarem clientes, veículos e OS em linguagem natural. Desligado por padrão e iniciado em modo somente leitura.
 
 ## Download
 
-Os releases publicam **apenas a versão portable** (um único `.exe`, sem instalador), para Windows 10 ou superior (64 bits):
+Os releases publicam **apenas a versão portátil**, para Windows 10 ou superior (64 bits):
 
 - Sempre a mais recente: `https://github.com/guslwl/oficina/releases/latest/download/oficina_x64-portable.exe`
-- Versões anteriores: [Releases](https://github.com/guslwl/oficina/releases) (`oficina_<versão>_x64-portable.exe`)
 
-Seus dados ficam no arquivo de banco de dados, não no `.exe`. Para atualizar, substitua o executável pela versão nova.
+Para atualizar o programa, basta excluir o `.exe` antigo, baixar o novo e passar a usá-lo.
 
 ## Abrir arquivos `.oficina` com um duplo clique
 
 No Windows, clique com o botão direito em um arquivo `.oficina`, selecione **Abrir com → Escolher outro aplicativo** e escolha o executável do Oficina. Se necessário, use **Procurar outro aplicativo neste PC** para localizar o `.exe` portable. Escolha **Sempre** ou marque a opção para usar esse aplicativo por padrão, conforme a versão do Windows. Mantenha o executável no local selecionado para preservar a associação.
 
-Ao dar um duplo clique, o Oficina abre o arquivo e o torna o banco ativo, inclusive quando o aplicativo já está aberto. Instalações que já têm `oficina.db` continuam usando esse arquivo como banco padrão. Em instalações novas, o banco padrão é `oficina.oficina`.
+Ao dar um duplo clique, o Oficina abre o arquivo e o torna o banco ativo, inclusive quando o aplicativo já está aberto. Instalações que já têm `oficina.db` continuam usando esse arquivo como banco padrão. Em instalações novas, o banco padrão é `oficina.oficina`, salvo dentro de AppData.
 
 ## Integração com IA (MCP)
 
