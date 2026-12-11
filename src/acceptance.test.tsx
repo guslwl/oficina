@@ -958,10 +958,7 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const createOsDialog = screen.getByRole("dialog", { name: "Nova Ordem de Serviço" });
     await user.click(within(createOsDialog).getByLabelText("Veículo *"));
     await user.click(within(createOsDialog).getByRole("option", { name: /ABC1D23/i }));
-    await user.type(
-      within(createOsDialog).getByLabelText("Descrição / Solicitação *"),
-      "Manutenção preventiva agrupada",
-    );
+    const description = within(createOsDialog).getByLabelText("Descrição / Solicitação *");
 
     // Fill initial service 1
     await user.type(within(createOsDialog).getByLabelText("Serviço"), "Troca de óleo");
@@ -983,7 +980,16 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     const services = within(createOsDialog).getAllByLabelText("Serviço");
     expect(services).toHaveLength(2);
     expect(services[1]).toHaveFocus();
+    expect(description).toHaveValue("Troca de óleo");
     await user.type(services[1], "Alinhamento");
+    expect(description).toHaveValue("Troca de óleo; Alinhamento");
+
+    await user.keyboard("{Alt>}s{/Alt}");
+    const thirdService = within(createOsDialog).getAllByLabelText("Serviço")[2];
+    await user.type(thirdService, "Balanceamento");
+    expect(description).toHaveValue("Troca de óleo; Alinhamento; Balanceamento");
+    await user.click(within(createOsDialog).getByRole("button", { name: "Remover serviço 3" }));
+    expect(description).toHaveValue("Troca de óleo; Alinhamento");
 
     // Alt+A adds a standalone part and auto-focuses it
     await user.keyboard("{Alt>}a{/Alt}");
@@ -1001,6 +1007,9 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
 
     expect(await screen.findByText("#11")).toBeInTheDocument();
     expect(state.items.filter((i) => i.serviceOrderId === 11)).toHaveLength(4);
+    expect(state.orders.find((order) => order.id === 11)?.description).toBe(
+      "Troca de óleo; Alinhamento",
+    );
 
     // Reopen OS #11 in Edit modal and confirm grouping & edit persistence
     const os11Row = screen.getByText("#11").closest("tr");
@@ -1395,6 +1404,9 @@ describe("Etapa 1 Black-Box UI Acceptance Tests", () => {
     await user.click(suggestion);
 
     expect(serviceInput).toHaveValue("Troca de óleo do motor");
+    expect(within(dialog).getByLabelText("Descrição / Solicitação *")).toHaveValue(
+      "Manutenção rápida",
+    );
     expect(within(dialog).getByLabelText("Mão de obra (R$)")).toHaveValue("110,00");
     expect(within(dialog).getByLabelText("Peça")).toHaveValue("Óleo 5W30");
     expect(within(dialog).getByLabelText("Qtd")).toHaveValue(4);
