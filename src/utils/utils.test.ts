@@ -4,6 +4,7 @@ import {
   createInitialDraftItemsState,
   draftStateToItemInputs,
 } from "../components/serviceOrders/serviceOrderDraft";
+import { capitalizeFieldWords } from "./capitalizeFieldWords";
 import {
   formatCpfCnpj,
   formatDate,
@@ -29,6 +30,25 @@ import {
   formatCurrencyCents,
   parseCurrencyToCents,
 } from "./money";
+
+describe("word capitalization", () => {
+  it.each([
+    ["  revisão  de óleo ABS 5w30", "  Revisão  de Óleo ABS 5w30"],
+    ["joão DA silva e maria dos santos", "João da Silva e Maria dos Santos"],
+    ["bucha COM anel para motor e eixo", "Bucha com Anel para Motor e Eixo"],
+    ["troca:  filtro novo; óleo", "Troca:  filtro Novo; óleo"],
+    ["joão d'ávila-silva", "João D'ávila-silva"],
+    [
+      "revisão (lado (mais frio) esquerdo) e ajuste",
+      "Revisão (lado (mais frio) esquerdo) e Ajuste",
+    ],
+    ["revisão (lado esquerdo", "Revisão (lado esquerdo"],
+    ["troca: COM garantia (Peça DE estoque)", "Troca: COM Garantia (Peça DE estoque)"],
+  ])("formats %j as %j", (input, expected) => {
+    expect(capitalizeFieldWords(input)).toBe(expected);
+    expect(capitalizeFieldWords(expected)).toBe(expected);
+  });
+});
 
 describe("money utilities", () => {
   it("formats integer cents into BRL currency", () => {

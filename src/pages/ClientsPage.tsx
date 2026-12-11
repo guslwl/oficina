@@ -28,6 +28,7 @@ import type { Client, ClientInput } from "../types/client";
 import { AppError } from "../types/error";
 import type { NavigateHandler, ScreenNavigationContext } from "../types/navigation";
 import type { VehicleWithClient } from "../types/vehicle";
+import { capitalizeEditedFieldWords } from "../utils/capitalizeFieldWords";
 import {
   formatCpfCnpj,
   formatInteger,
@@ -397,7 +398,7 @@ export function ClientsPage({
     }
 
     const input: ClientInput = {
-      name: form.name.trim(),
+      name: capitalizeEditedFieldWords(form.name, initialForm.name).trim(),
       phone: formatPhone(form.phone),
       document: toOptionalTrimmed(formatCpfCnpj(form.document)),
       email: toOptionalTrimmed(form.email),
@@ -823,6 +824,7 @@ export function ClientsPage({
             label="Nome *"
             value={form.name}
             onChange={(e) => updateFormField("name", e.target.value)}
+            onApplyCapitalization={(name) => updateFormField("name", name)}
             placeholder="Nome completo ou razão social"
             error={fieldErrors.name}
             disabled={saving}

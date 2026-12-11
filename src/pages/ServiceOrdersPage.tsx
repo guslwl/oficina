@@ -47,6 +47,7 @@ import type {
   ServiceOrderTotals,
 } from "../types/serviceOrder";
 import type { VehicleWithClient } from "../types/vehicle";
+import { capitalizeEditedFieldWords, capitalizeFieldWords } from "../utils/capitalizeFieldWords";
 import { celebrateCompletion } from "../utils/celebrateCompletion";
 import { formatDate, formatDateTime, formatPlate, toOptionalTrimmed } from "../utils/format";
 import { centsToInputValue, formatCurrencyCents, parseCurrencyToCents } from "../utils/money";
@@ -740,6 +741,25 @@ export function ServiceOrdersPage({
     });
   }
 
+  function changeCreateDescription(description: string) {
+    setCreateDescriptionEdited(true);
+    setCreateForm((prev) => ({ ...prev, description }));
+    clearCreateFieldError("description");
+  }
+
+  function changeEditDescription(description: string) {
+    setEditForm((prev) => ({ ...prev, description }));
+    clearEditFieldError("description");
+  }
+
+  function validateEditOrder() {
+    const description = capitalizeEditedFieldWords(
+      editForm.description,
+      editDetail?.order.description ?? editForm.description,
+    );
+    return validateOrderForm({ ...editForm, description }, editDraft);
+  }
+
   function closeEditModal() {
     setEditDetail(null);
     setEditVehicleInlineOpen(false);
@@ -780,10 +800,10 @@ export function ServiceOrdersPage({
     setCreateFieldErrors({});
     setCreateDiscardConfirmOpen(false);
 
-    const { fieldErrors, parsed } = validateOrderForm(
-      { ...createForm, description: createDescription },
-      createDraft,
-    );
+    const description = createDescriptionEdited
+      ? capitalizeFieldWords(createDescription)
+      : createDescription;
+    const { fieldErrors, parsed } = validateOrderForm({ ...createForm, description }, createDraft);
     if (!parsed) {
       setCreateFieldErrors(fieldErrors);
       focusFirstOrderError(fieldErrors, {
@@ -894,7 +914,7 @@ export function ServiceOrdersPage({
     setEditDiscardConfirmOpen(false);
     setEditPrintPromptOpen(false);
 
-    const { fieldErrors, parsed } = validateOrderForm(editForm, editDraft);
+    const { fieldErrors, parsed } = validateEditOrder();
     if (!parsed) {
       setReopenConfirmMode(null);
       setEditFieldErrors(fieldErrors);
@@ -935,7 +955,7 @@ export function ServiceOrdersPage({
     setEditError(null);
     setEditFieldErrors({});
 
-    const { fieldErrors, parsed } = validateOrderForm(editForm, editDraft);
+    const { fieldErrors, parsed } = validateEditOrder();
     if (!parsed) {
       setEditPrintPromptOpen(false);
       setReopenConfirmMode(null);
@@ -965,7 +985,7 @@ export function ServiceOrdersPage({
     const mode = reopenConfirmMode;
     setEditError(null);
     setEditFieldErrors({});
-    const { fieldErrors, parsed } = validateOrderForm(editForm, editDraft);
+    const { fieldErrors, parsed } = validateEditOrder();
     if (!parsed) {
       setReopenConfirmMode(null);
       setEditFieldErrors(fieldErrors);
@@ -1469,11 +1489,8 @@ export function ServiceOrdersPage({
             value={createDescription}
             disabled={creating}
             spellCheck
-            onChange={(e) => {
-              setCreateDescriptionEdited(true);
-              setCreateForm((prev) => ({ ...prev, description: e.target.value }));
-              clearCreateFieldError("description");
-            }}
+            onChange={(e) => changeCreateDescription(e.target.value)}
+            onApplyCapitalization={changeCreateDescription}
             placeholder="Ex.: Revisão geral de freios e troca de óleo"
             error={createFieldErrors.description}
             required
@@ -1781,10 +1798,8 @@ export function ServiceOrdersPage({
                 value={editForm.description}
                 disabled={savingEdit}
                 spellCheck
-                onChange={(e) => {
-                  setEditForm((prev) => ({ ...prev, description: e.target.value }));
-                  clearEditFieldError("description");
-                }}
+                onChange={(e) => changeEditDescription(e.target.value)}
+                onApplyCapitalization={changeEditDescription}
                 error={editFieldErrors.description}
                 required
               />

@@ -1,6 +1,7 @@
 import { History } from "lucide-react";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { searchServiceHistory } from "../../api/serviceOrders";
+import { useCapitalizationOnBlur } from "../../hooks/useCapitalizationOnBlur";
 import type {
   ServiceHistorySuggestion,
   ServiceHistoryVehicleMatch,
@@ -81,6 +82,10 @@ export function ServiceDescriptionAutocomplete({
   const [suggestions, setSuggestions] = useState<ServiceHistorySuggestion[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const { recordEdit, applyOnBlur } = useCapitalizationOnBlur((description) => {
+    suppressQueryRef.current = description;
+    onChange(description);
+  });
 
   useEffect(() => {
     if (!isOpen) {
@@ -250,20 +255,21 @@ export function ServiceDescriptionAutocomplete({
             setIsOpen(true);
           }
         }}
-        onBlur={() => {
+        onBlur={(event) => {
           isFocusedRef.current = false;
           closeDropdown();
+          applyOnBlur(event.currentTarget.value);
         }}
         onChange={(e) => {
           hasUserTypedRef.current = true;
           suppressQueryRef.current = null;
-          onChange(e.target.value);
+          recordEdit(e.currentTarget.value);
+          onChange(e.currentTarget.value);
         }}
         onKeyDown={handleKeyDown}
         placeholder="Ex.: Troca de óleo e filtros"
         className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 disabled:bg-slate-100 disabled:text-slate-500"
       />
-
       {isOpen && suggestions.length > 0 ? (
         <div
           id={listboxId}
