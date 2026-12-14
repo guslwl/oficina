@@ -103,6 +103,8 @@ export function CloudSyncSettingsSection({
   const [savingSync, setSavingSync] = useState(false);
   const [testing, setTesting] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [conflictOptionsHidden, setConflictOptionsHidden] = useState(false);
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const [testFeedback, setTestFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -269,45 +271,93 @@ export function CloudSyncSettingsSection({
           role="alert"
           className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900"
         >
-          <p className="font-semibold">
-            Conflito detectado entre o banco local e o arquivo na nuvem.
-          </p>
-          <p>
-            Escolha qual versão manter. Ao baixar da nuvem, um backup automático do banco local é
-            salvo na mesma pasta antes da substituição.
-          </p>
-          <div className="flex flex-wrap gap-2 pt-1">
+          <p className="font-semibold">A versão na nuvem mudou. A sincronização foi pausada.</p>
+          <p>Suas alterações continuam neste computador. As alterações não são mescladas.</p>
+          {conflictOptionsHidden ? (
             <Button
               type="button"
               size="sm"
               variant="secondary"
-              icon={<CloudDownload className="h-3.5 w-3.5" />}
-              disabled={busy}
-              onClick={() =>
-                void runSyncAction(
-                  () => pullCloudDatabase(true),
-                  "Não foi possível baixar o banco da nuvem.",
-                )
-              }
+              onClick={() => setConflictOptionsHidden(false)}
             >
-              Baixar da nuvem (salvar backup local)
+              Rever opções do conflito
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="danger"
-              icon={<CloudUpload className="h-3.5 w-3.5" />}
-              disabled={busy}
-              onClick={() =>
-                void runSyncAction(
-                  () => pushCloudDatabase(true),
-                  "Não foi possível enviar o banco local.",
-                )
-              }
-            >
-              Enviar local (sobrescrever nuvem)
-            </Button>
-          </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setConfirmOverwrite(false);
+                    setConflictOptionsHidden(true);
+                  }}
+                >
+                  Continuar sem sincronizar
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  icon={<CloudDownload className="h-3.5 w-3.5" />}
+                  disabled={busy}
+                  onClick={() =>
+                    void runSyncAction(
+                      () => pullCloudDatabase(true),
+                      "Não foi possível baixar o banco da nuvem.",
+                    )
+                  }
+                >
+                  Baixar da nuvem (salvar backup local)
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="danger"
+                  icon={<CloudUpload className="h-3.5 w-3.5" />}
+                  disabled={busy || confirmOverwrite}
+                  onClick={() => setConfirmOverwrite(true)}
+                >
+                  Enviar local (sobrescrever nuvem)
+                </Button>
+              </div>
+              <p>Ao baixar, o Oficina guarda um backup local antes de trocar o banco ativo.</p>
+              {confirmOverwrite ? (
+                <div className="space-y-2 rounded border border-amber-300 p-2">
+                  <p>
+                    Esta opção substitui a cópia na nuvem pelo banco deste computador, sem guardar
+                    um backup da cópia remota.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setConfirmOverwrite(false)}
+                    >
+                      Cancelar sobrescrita
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="danger"
+                      disabled={busy}
+                      onClick={() => {
+                        setConfirmOverwrite(false);
+                        void runSyncAction(
+                          () => pushCloudDatabase(true),
+                          "Não foi possível enviar o banco local.",
+                        );
+                      }}
+                    >
+                      Confirmar sobrescrita na nuvem
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </>
+          )}
         </div>
       ) : null}
 
