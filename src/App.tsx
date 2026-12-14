@@ -13,7 +13,7 @@ import {
   resetToDefaultDatabase,
   switchDatabase,
 } from "./api/database";
-import { getWorkshopSettings } from "./api/settings";
+import { getCloudSyncStatus, getWorkshopSettings, syncCloudDatabase } from "./api/settings";
 import { AppLayout } from "./components/layout/AppLayout";
 import { type AppScreen, SCREEN_TITLES } from "./components/layout/Sidebar";
 import {
@@ -23,7 +23,10 @@ import {
 } from "./components/print/printLayout";
 import { ServiceOrderPrintModal } from "./components/print/ServiceOrderPrintModal";
 import { ServiceOrderPrintView } from "./components/print/ServiceOrderPrintView";
-import { WorkshopSettingsModal } from "./components/settings/WorkshopSettingsModal";
+import {
+  type SettingsTab,
+  WorkshopSettingsModal,
+} from "./components/settings/WorkshopSettingsModal";
 import { Button } from "./components/ui/Button";
 import { ToastProvider, useToast } from "./components/ui/Toast";
 import { ClientsPage } from "./pages/ClientsPage";
@@ -34,7 +37,7 @@ import type { DatabaseStatus } from "./types/database";
 import { AppError } from "./types/error";
 import type { NavigateHandler, ScreenNavigationContext } from "./types/navigation";
 import type { ServiceOrderDetail } from "./types/serviceOrder";
-import type { DataChangedEvent, WorkshopSettings } from "./types/settings";
+import type { CloudSyncStatus, DataChangedEvent, WorkshopSettings } from "./types/settings";
 
 type SettingsStatus = "loading" | "loaded" | "error";
 
@@ -59,8 +62,11 @@ function AppShell() {
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("workshop");
   const [databaseStatus, setDatabaseStatus] = useState<DatabaseStatus | null>(null);
   const [databaseBusy, setDatabaseBusy] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus | null>(null);
+  const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
   const [dbSessionKey, setDbSessionKey] = useState(0);
   const [externalRefreshVersion, setExternalRefreshVersion] = useState(0);
   const [startupWarningDismissed, setStartupWarningDismissed] = useState(false);
@@ -223,6 +229,46 @@ function AppShell() {
       unlisten?.();
     };
   }, [applyDatabaseChange]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+
+    const subscribeCloud = async () => {
+      try {
+        const dispose = await listen<CloudSyncStatus>(
+          "oficina:cloud-sync-status",
+          ({ payload }) => {
+            if (!cancelled && isMountedRef.current) {
+              setCloudSyncStatus(payload);
+            }
+          },
+        );
+        if (cancelled) {
+          dispose();
+          return;
+        }
+        unlisten = dispose;
+      } catch {
+        // Ignore when Tauri events are unavailable (e.g., jsdom tests)
+      }
+
+      try {
+        const status = await getCloudSyncStatus();
+        if (!cancelled && isMountedRef.current && status) {
+          setCloudSyncStatus(status);
+        }
+      } catch {
+        // Ignore when cloud sync status is unavailable
+      }
+    };
+
+    void subscribeCloud();
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
 
   const handleOpenExistingDatabase = useCallback(async () => {
     if (databaseBusy) {
@@ -432,7 +478,52 @@ function AppShell() {
     setPrintDetail(detail);
   }, []);
 
-  const handleOpenSettings = useCallback(() => setSettingsModalOpen(true), []);
+  const handleOpenSettings = useCallback(() => {
+    setSettingsInitialTab("workshop");
+    setSettingsModalOpen(true);
+  }, []);
+
+  const handleOpenCloudSettings = useCallback(() => {
+    setSettingsInitialTab("cloud");
+    setSettingsModalOpen(true);
+  }, []);
+
+  const handleSyncCloud = useCallback(async () => {
+    if (cloudSyncBusy) {
+      return;
+    }
+    setCloudSyncBusy(true);
+    try {
+      const result = await syncCloudDatabase();
+      if (!isMountedRef.current) {
+        return;
+      }
+      setCloudSyncStatus(result.status);
+      showToast({
+        message: result.message,
+        variant: result.action === "conflict" ? "info" : "success",
+      });
+      if (result.action === "conflict") {
+        setSettingsInitialTab("cloud");
+        setSettingsModalOpen(true);
+      }
+    } catch (error) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      showToast({
+        message:
+          error instanceof AppError
+            ? error.message
+            : "Não foi possível sincronizar o banco com a nuvem.",
+        variant: "error",
+      });
+    } finally {
+      if (isMountedRef.current) {
+        setCloudSyncBusy(false);
+      }
+    }
+  }, [cloudSyncBusy, showToast]);
 
   const workshopDisplayName =
     workshopSettings.tradeName?.trim() || workshopSettings.legalName.trim() || "Oficina";
@@ -467,6 +558,10 @@ function AppShell() {
           onResetToDefaultDatabase={handleResetToDefaultDatabase}
           onRemoveRecentDatabase={handleRemoveRecentDatabase}
           onOpenDatabaseFolder={handleOpenDatabaseFolder}
+          cloudSyncStatus={cloudSyncStatus}
+          cloudSyncBusy={cloudSyncBusy}
+          onSyncCloud={handleSyncCloud}
+          onOpenCloudSettings={handleOpenCloudSettings}
         >
           {databaseStatus?.startupWarning && !startupWarningDismissed ? (
             <div
@@ -592,6 +687,8 @@ function AppShell() {
           open={settingsModalOpen}
           workshopAvailable={settingsStatus === "loaded"}
           settings={workshopSettings}
+          initialTab={settingsInitialTab}
+          onCloudSyncStatusChange={setCloudSyncStatus}
           onClose={() => setSettingsModalOpen(false)}
           onSaved={(updated) => {
             setWorkshopSettings(updated);

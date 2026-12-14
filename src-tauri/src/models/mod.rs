@@ -1,4 +1,5 @@
 pub mod client;
+pub mod cloud_sync;
 pub mod dashboard;
 pub mod database;
 pub mod mcp;

@@ -1,10 +1,14 @@
 use rusqlite::Connection;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::DbState;
+use crate::cloud_sync::CloudSyncState;
 use crate::config::DatabaseConfigState;
 use crate::error::AppResult;
 use crate::mcp::server::McpServerState;
+use crate::models::cloud_sync::{
+    CloudSyncActionResult, CloudSyncStatus, CloudSyncTestResult, UpdateCloudSyncSettingsInput,
+};
 use crate::models::mcp::{McpServerStatus, UpdateMcpSettingsInput};
 use crate::models::portal::{PortalServerStatus, UpdatePortalSettingsInput};
 use crate::models::settings::{UpdateWorkshopSettingsInput, WorkshopSettings};
@@ -130,6 +134,90 @@ pub async fn update_portal_settings(
     input: UpdatePortalSettingsInput,
 ) -> AppResult<PortalServerStatus> {
     portal_state.apply_settings(input).await
+}
+
+fn emit_cloud_sync_updates(
+    app: &AppHandle,
+    config_state: &DatabaseConfigState,
+    result: &CloudSyncActionResult,
+) {
+    let _ = app.emit("oficina:cloud-sync-status", &result.status);
+    if result.database_reloaded
+        && let Ok(db_status) = config_state.status()
+    {
+        let _ = app.emit("oficina:database-opened", db_status);
+    }
+}
+
+#[tauri::command]
+pub fn get_cloud_sync_status(
+    cloud_sync_state: State<'_, CloudSyncState>,
+) -> AppResult<CloudSyncStatus> {
+    cloud_sync_state.status()
+}
+
+#[tauri::command]
+pub fn update_cloud_sync_settings(
+    app: AppHandle,
+    cloud_sync_state: State<'_, CloudSyncState>,
+    input: UpdateCloudSyncSettingsInput,
+) -> AppResult<CloudSyncStatus> {
+    let status = cloud_sync_state.update_settings(input)?;
+    let _ = app.emit("oficina:cloud-sync-status", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn test_cloud_sync_connection(
+    cloud_sync_state: State<'_, CloudSyncState>,
+    input: Option<UpdateCloudSyncSettingsInput>,
+) -> AppResult<CloudSyncTestResult> {
+    cloud_sync_state.test_connection(input).await
+}
+
+#[tauri::command]
+pub async fn check_cloud_sync_status(
+    app: AppHandle,
+    cloud_sync_state: State<'_, CloudSyncState>,
+) -> AppResult<CloudSyncStatus> {
+    let status = cloud_sync_state.check_status().await?;
+    let _ = app.emit("oficina:cloud-sync-status", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn sync_cloud_database(
+    app: AppHandle,
+    config_state: State<'_, DatabaseConfigState>,
+    cloud_sync_state: State<'_, CloudSyncState>,
+) -> AppResult<CloudSyncActionResult> {
+    let result = cloud_sync_state.sync_smart().await?;
+    emit_cloud_sync_updates(&app, &config_state, &result);
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn push_cloud_database(
+    app: AppHandle,
+    config_state: State<'_, DatabaseConfigState>,
+    cloud_sync_state: State<'_, CloudSyncState>,
+    force: bool,
+) -> AppResult<CloudSyncActionResult> {
+    let result = cloud_sync_state.push(force).await?;
+    emit_cloud_sync_updates(&app, &config_state, &result);
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn pull_cloud_database(
+    app: AppHandle,
+    config_state: State<'_, DatabaseConfigState>,
+    cloud_sync_state: State<'_, CloudSyncState>,
+    force: bool,
+) -> AppResult<CloudSyncActionResult> {
+    let result = cloud_sync_state.pull(force).await?;
+    emit_cloud_sync_updates(&app, &config_state, &result);
+    Ok(result)
 }
 
 #[cfg(test)]
