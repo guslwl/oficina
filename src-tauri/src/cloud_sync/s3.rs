@@ -322,9 +322,11 @@ impl S3Client {
             // S3 can report a concurrent operation with 409. Other 409s (for
             // example, an R2 bucket lock policy) are not version conflicts.
             let error_body = response.text().await.map_err(map_network_error)?;
-            if error_body.contains("<Code>ConditionalRequestConflict</Code>") {
-                return Ok(PutResult::Conflict);
-            }
+            return if error_body.contains("<Code>ConditionalRequestConflict</Code>") {
+                Ok(PutResult::Conflict)
+            } else {
+                Err(map_http_status_error(status, "enviar banco de dados"))
+            };
         }
         if !status.is_success() {
             return Err(map_http_status_error(status, "enviar banco de dados"));
