@@ -10,7 +10,9 @@ use rusqlite::Connection;
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::DbState;
-use crate::cloud_sync::s3::{RemoteObjectMeta, S3Client, now_utc_iso8601, sha256_hex};
+use crate::cloud_sync::s3::{
+    PutCondition, PutResult, RemoteObjectMeta, S3Client, now_utc_iso8601, sha256_hex,
+};
 use crate::config::{DatabaseConfigState, clean_path_buf, paths_equivalent};
 use crate::db;
 use crate::error::{AppError, AppResult};
@@ -217,36 +219,21 @@ impl CloudSyncState {
         let _guard = self.op_lock.lock().await;
         self.set_syncing(true);
         let result = self.sync_smart_locked().await;
-        self.set_syncing(false);
-
-        if let Err(ref err) = result {
-            self.record_state(CloudSyncStateKind::Error, None, Some(err.to_string()));
-        }
-        result
+        self.finish_action(result)
     }
 
     pub async fn push(&self, force: bool) -> AppResult<CloudSyncActionResult> {
         let _guard = self.op_lock.lock().await;
         self.set_syncing(true);
         let result = self.push_locked(force).await;
-        self.set_syncing(false);
-
-        if let Err(ref err) = result {
-            self.record_state(CloudSyncStateKind::Error, None, Some(err.to_string()));
-        }
-        result
+        self.finish_action(result)
     }
 
     pub async fn pull(&self, force: bool) -> AppResult<CloudSyncActionResult> {
         let _guard = self.op_lock.lock().await;
         self.set_syncing(true);
         let result = self.pull_locked(force).await;
-        self.set_syncing(false);
-
-        if let Err(ref err) = result {
-            self.record_state(CloudSyncStateKind::Error, None, Some(err.to_string()));
-        }
-        result
+        self.finish_action(result)
     }
 
     /// Runs automatically on app startup when `enabled` and `auto_pull_on_startup` are true.
@@ -260,15 +247,7 @@ impl CloudSyncState {
         let _guard = self.op_lock.lock().await;
         self.set_syncing(true);
         let outcome = self.auto_pull_locked().await;
-        self.set_syncing(false);
-
-        match outcome {
-            Ok(action) => Some(action),
-            Err(err) => {
-                self.record_state(CloudSyncStateKind::Error, None, Some(err.to_string()));
-                None
-            }
-        }
+        self.finish_action(outcome).ok()
     }
 
     /// Runs automatically on background ticks and app close when `enabled` and `auto_push_enabled` are true.
@@ -292,13 +271,22 @@ impl CloudSyncState {
         }
 
         let _guard = self.op_lock.lock().await;
+        // A background tick (or closing the app) must not retry a detected
+        // conflict. The user can keep working locally and resolve it later.
+        if self.runtime.lock().ok()?.state == Some(CloudSyncStateKind::Conflict) {
+            return None;
+        }
         self.set_syncing(true);
         let outcome = self.auto_push_locked(current_fp).await;
         self.set_syncing(false);
 
         match outcome {
-            Ok(Some(action)) => Some(action),
-            Ok(None) => None,
+            Ok(mut action) => {
+                if let Some(ref mut action) = action {
+                    action.status.syncing = false;
+                }
+                action
+            }
             Err(err) => {
                 self.record_state(CloudSyncStateKind::Error, None, Some(err.to_string()));
                 None
@@ -351,15 +339,7 @@ impl CloudSyncState {
             return Ok(None);
         }
 
-        let res = self.push_locked(false).await?;
-        if matches!(
-            res.action,
-            CloudSyncActionKind::Pushed | CloudSyncActionKind::Noop
-        ) {
-            let fresh_fp = compute_file_fingerprint(&active_path);
-            self.set_last_checked_fingerprint(fresh_fp);
-        }
-        Ok(Some(res))
+        self.push_locked(false).await.map(Some)
     }
 
     async fn check_status_locked(&self) -> AppResult<(CloudSyncStateKind, Option<String>)> {
@@ -434,24 +414,50 @@ impl CloudSyncState {
         let same_baseline_path = baseline_matches_active_path(&cfg, &active_path);
 
         let remote = client.head_object().await?;
-        if !force && let Some(ref meta) = remote {
-            let remote_matches_baseline =
-                same_baseline_path && cfg.last_synced_etag.as_deref() == Some(meta.etag.as_str());
-            if !remote_matches_baseline {
-                self.record_state(CloudSyncStateKind::Conflict, Some(meta.etag.clone()), None);
-                return Ok(CloudSyncActionResult {
-                    action: CloudSyncActionKind::Conflict,
-                    message: "A nuvem possui uma versão mais recente (enviada por outro computador). Baixe da nuvem ou confirme o envio para sobrescrever."
-                        .to_string(),
-                    database_reloaded: false,
-                    backup_path: None,
-                    status: self.status()?,
-                });
+        let remote_etag = remote.as_ref().map(|meta| meta.etag.as_str());
+
+        let matches_baseline = match remote_etag {
+            Some(etag) => same_baseline_path && cfg.last_synced_etag.as_deref() == Some(etag),
+            None => !same_baseline_path || cfg.last_synced_etag.is_none(),
+        };
+        if force {
+            let known_conflict = self.runtime.lock().ok().and_then(|rt| {
+                (rt.state == Some(CloudSyncStateKind::Conflict)).then(|| rt.remote_etag.clone())
+            });
+            if known_conflict
+                .as_ref()
+                .is_some_and(|known| known.as_deref() != remote_etag)
+            {
+                return self.push_conflict(
+                    remote_etag.map(str::to_owned),
+                    "A versão na nuvem mudou novamente. Confira o conflito antes de decidir.",
+                );
             }
+        } else if !matches_baseline {
+            return self.push_conflict(
+                remote_etag.map(str::to_owned),
+                "A versão na nuvem mudou. O banco local não foi alterado nem enviado.",
+            );
         }
 
+        let condition = remote_etag.map_or(PutCondition::CreateOnly, PutCondition::Match);
+        // Save the fingerprint before making the snapshot. An edit during the
+        // upload must not be mistaken for part of the uploaded snapshot.
+        let snapshot_fingerprint = compute_file_fingerprint(&active_path);
         let (snapshot_bytes, local_sha256) = self.create_local_snapshot_bytes().await?;
-        let uploaded = client.put_object(snapshot_bytes).await?;
+        let PutResult::Uploaded(uploaded) = client.put_object(snapshot_bytes, condition).await?
+        else {
+            let latest = client
+                .head_object()
+                .await
+                .ok()
+                .flatten()
+                .map(|meta| meta.etag);
+            return self.push_conflict(
+                latest,
+                "A versão na nuvem mudou durante o envio. O banco local não foi alterado nem enviado.",
+            );
+        };
 
         let mut updated_cfg = self.config_state.cloud_sync_config()?;
         updated_cfg.last_synced_etag = Some(uploaded.etag.clone());
@@ -462,11 +468,26 @@ impl CloudSyncState {
         self.config_state.set_cloud_sync_config(updated_cfg)?;
 
         self.record_state(CloudSyncStateKind::UpToDate, Some(uploaded.etag), None);
-        self.set_last_checked_fingerprint(compute_file_fingerprint(&active_path));
+        self.set_last_checked_fingerprint(snapshot_fingerprint);
 
         Ok(CloudSyncActionResult {
             action: CloudSyncActionKind::Pushed,
             message: "Banco de dados enviado para a nuvem com sucesso.".to_string(),
+            database_reloaded: false,
+            backup_path: None,
+            status: self.status()?,
+        })
+    }
+
+    fn push_conflict(
+        &self,
+        remote_etag: Option<String>,
+        message: &str,
+    ) -> AppResult<CloudSyncActionResult> {
+        self.record_state(CloudSyncStateKind::Conflict, remote_etag, None);
+        Ok(CloudSyncActionResult {
+            action: CloudSyncActionKind::Conflict,
+            message: message.to_owned(),
             database_reloaded: false,
             backup_path: None,
             status: self.status()?,
@@ -546,6 +567,24 @@ impl CloudSyncState {
         Ok(sha)
     }
 
+    fn finish_action(
+        &self,
+        result: AppResult<CloudSyncActionResult>,
+    ) -> AppResult<CloudSyncActionResult> {
+        self.set_syncing(false);
+        match result {
+            Ok(mut action) => {
+                // Commands and background events carry this snapshot to the UI.
+                action.status.syncing = false;
+                Ok(action)
+            }
+            Err(err) => {
+                self.record_state(CloudSyncStateKind::Error, None, Some(err.to_string()));
+                Err(err)
+            }
+        }
+    }
+
     fn set_syncing(&self, syncing: bool) {
         if let Ok(mut rt) = self.runtime.lock() {
             rt.syncing = syncing;
@@ -619,7 +658,14 @@ fn classify_sync_state(
     remote: Option<&RemoteObjectMeta>,
 ) -> (CloudSyncStateKind, Option<String>) {
     let Some(remote_meta) = remote else {
-        return (CloudSyncStateKind::RemoteMissing, None);
+        // A missing object is a first upload only when this DB has no remote baseline.
+        let state =
+            if baseline_matches_active_path(cfg, active_path) && cfg.last_synced_etag.is_some() {
+                CloudSyncStateKind::Conflict
+            } else {
+                CloudSyncStateKind::RemoteMissing
+            };
+        return (state, None);
     };
 
     let remote_etag = Some(remote_meta.etag.clone());
@@ -820,6 +866,7 @@ mod tests {
     struct MockS3Store {
         objects: MockObjectMap,
         require_auth: bool,
+        put_barrier: Arc<Mutex<Option<Arc<tokio::sync::Barrier>>>>,
     }
 
     async fn mock_head(
@@ -882,14 +929,53 @@ mod tests {
         if store.require_auth && !headers.contains_key("authorization") {
             return (StatusCode::FORBIDDEN, HeaderMap::new());
         }
-        let full_key = format!("{bucket}/{key}");
-        let data = body.to_vec();
-        let etag = sha256_hex(&data);
-        store
-            .objects
+        let barrier = store
+            .put_barrier
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(full_key, (data, etag.clone()));
+            .clone();
+        if let Some(barrier) = barrier {
+            // Make both clients reach PUT from the same observed remote version.
+            barrier.wait().await;
+        }
+
+        let full_key = format!("{bucket}/{key}");
+        let mut objects = store
+            .objects
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let current = objects.get(&full_key);
+        let signed = headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|auth| auth.split("SignedHeaders=").nth(1))
+            .and_then(|rest| rest.split(',').next())
+            .unwrap_or_default();
+
+        // Evaluate the signed write condition and store the snapshot in one
+        // critical section, like S3/R2.
+        let allowed = if let Some(if_match) = headers.get("if-match") {
+            assert!(signed.split(';').any(|name| name == "if-match"));
+            current.is_some_and(|(_, etag)| {
+                if_match
+                    .to_str()
+                    .is_ok_and(|value| value == format!("\"{etag}\""))
+            })
+        } else if let Some(if_none_match) = headers.get("if-none-match") {
+            assert!(signed.split(';').any(|name| name == "if-none-match"));
+            if_none_match == "*" && current.is_none()
+        } else {
+            // Model the old server behavior so the race test fails if the client
+            // regresses to unconditional writes.
+            true
+        };
+        if !allowed {
+            return (StatusCode::PRECONDITION_FAILED, HeaderMap::new());
+        }
+
+        let data = body.to_vec();
+        let etag = sha256_hex(&data);
+        objects.insert(full_key, (data, etag.clone()));
         let mut resp_headers = HeaderMap::new();
         if let Ok(val) = format!("\"{etag}\"").parse() {
             resp_headers.insert("etag", val);
@@ -900,8 +986,8 @@ mod tests {
     async fn spawn_mock_s3()
     -> Result<(String, MockS3Store, tokio::task::JoinHandle<()>), Box<dyn std::error::Error>> {
         let store = MockS3Store {
-            objects: Arc::new(Mutex::new(HashMap::new())),
             require_auth: true,
+            ..MockS3Store::default()
         };
         let app = Router::new()
             .route(
@@ -1025,6 +1111,116 @@ mod tests {
 
         server_handle.abort();
         Ok(())
+    }
+
+    async fn concurrent_pushes_commit_once(seed_remote: bool) -> TestResult {
+        let (endpoint, store, server_handle) = spawn_mock_s3().await?;
+        let dir_a = tempfile::tempdir()?;
+        let (cfg_a, conn_a) = DatabaseConfigState::init_from_data_dir(dir_a.path())?;
+        let db_a = DbState::new(conn_a);
+        let sync_a = CloudSyncState::new(db_a.clone(), cfg_a.clone());
+        sync_a.update_settings(make_sync_input(&endpoint))?;
+
+        let dir_b = tempfile::tempdir()?;
+        let (cfg_b, conn_b) = DatabaseConfigState::init_from_data_dir(dir_b.path())?;
+        let db_b = DbState::new(conn_b);
+        let sync_b = CloudSyncState::new(db_b.clone(), cfg_b.clone());
+        sync_b.update_settings(make_sync_input(&endpoint))?;
+
+        if seed_remote {
+            create_test_client(&db_a, "Cliente Inicial")?;
+            assert_eq!(
+                sync_a.push(false).await?.action,
+                CloudSyncActionKind::Pushed
+            );
+            assert_eq!(sync_b.pull(true).await?.action, CloudSyncActionKind::Pulled);
+        }
+        let before_a = cfg_a.cloud_sync_config()?;
+        let before_b = cfg_b.cloud_sync_config()?;
+        create_test_client(&db_a, "Somente no PC A")?;
+        create_test_client(&db_b, "Somente no PC B")?;
+
+        *store
+            .put_barrier
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(Arc::new(tokio::sync::Barrier::new(2)));
+        let (a, b) = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            tokio::join!(sync_a.auto_push_if_dirty(), sync_b.push(false))
+        })
+        .await?;
+        let a = (
+            &sync_a,
+            &cfg_a,
+            &db_a,
+            before_a,
+            "Somente no PC A",
+            a.ok_or("expected an automatic push result")?,
+        );
+        let b = (&sync_b, &cfg_b, &db_b, before_b, "Somente no PC B", b?);
+        let (
+            (_, _, winner_db, _, winner_client, winner),
+            (loser_sync, loser_cfg, loser_db, loser_before, loser_client, loser),
+        ) = if a.5.action == CloudSyncActionKind::Pushed {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        assert_eq!(winner.action, CloudSyncActionKind::Pushed);
+        assert_eq!(loser.action, CloudSyncActionKind::Conflict);
+        assert_eq!(loser.status.state, CloudSyncStateKind::Conflict);
+        assert!(!loser.status.syncing);
+        assert!(!loser.database_reloaded);
+        let loser_after = loser_cfg.cloud_sync_config()?;
+        assert_eq!(loser_after.last_synced_etag, loser_before.last_synced_etag);
+        assert_eq!(
+            loser_after.last_synced_sha256,
+            loser_before.last_synced_sha256
+        );
+        assert_eq!(loser_after.last_synced_at, loser_before.last_synced_at);
+
+        let winner_sha = snapshot_db_bytes(winner_db)?.1;
+        let remote = store
+            .objects
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get("oficina-backups/oficina.oficina")
+            .cloned()
+            .ok_or("expected one committed snapshot")?;
+        assert_eq!(sha256_hex(&remote.0), winner_sha);
+        assert_eq!(loser.status.remote_etag.as_deref(), Some(remote.1.as_str()));
+
+        {
+            let conn = loser_db.conn()?;
+            let clients = list_clients_db(&conn, None)?;
+            assert!(clients.iter().any(|client| client.name == loser_client));
+            assert!(!clients.iter().any(|client| client.name == winner_client));
+        }
+        // Still keep working locally, without an automatic retry on the next tick.
+        create_test_client(loser_db, "Trabalho local depois do conflito")?;
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                loser_sync.auto_push_if_dirty()
+            )
+            .await?
+            .is_none()
+        );
+        assert_eq!(loser_sync.status()?.state, CloudSyncStateKind::Conflict);
+
+        server_handle.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn simultaneous_updates_preserve_the_winner_and_the_losing_local_database() -> TestResult
+    {
+        concurrent_pushes_commit_once(true).await
+    }
+
+    #[tokio::test]
+    async fn simultaneous_first_uploads_cannot_replace_each_other() -> TestResult {
+        concurrent_pushes_commit_once(false).await
     }
 
     #[tokio::test]

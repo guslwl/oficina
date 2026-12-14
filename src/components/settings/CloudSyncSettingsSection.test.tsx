@@ -135,4 +135,54 @@ describe("CloudSyncSettingsSection", () => {
     });
     expect(onStatusChange).toHaveBeenCalledWith(resolvedStatus);
   });
+
+  it("continues locally without replacing either database or sending a sync request", async () => {
+    const user = userEvent.setup();
+    renderSection({
+      ...DEFAULT_CLOUD_SYNC_STATUS,
+      enabled: true,
+      configured: true,
+      state: "conflict",
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Suas alterações continuam");
+    await user.click(screen.getByRole("button", { name: "Continuar sem sincronizar" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("A sincronização foi pausada");
+    expect(screen.queryByRole("button", { name: /Baixar da nuvem/i })).not.toBeInTheDocument();
+    expect(settingsApi.pullCloudDatabase).not.toHaveBeenCalled();
+    expect(settingsApi.pushCloudDatabase).not.toHaveBeenCalled();
+    expect(settingsApi.syncCloudDatabase).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Rever opções do conflito" }));
+    expect(screen.getByRole("button", { name: /Baixar da nuvem/i })).toBeEnabled();
+  });
+
+  it("asks before replacing the remote database and can cancel without sending", async () => {
+    const user = userEvent.setup();
+    const status: CloudSyncStatus = {
+      ...DEFAULT_CLOUD_SYNC_STATUS,
+      enabled: true,
+      configured: true,
+      state: "conflict",
+    };
+    vi.mocked(settingsApi.pushCloudDatabase).mockResolvedValue({
+      action: "pushed",
+      message: "Banco de dados enviado para a nuvem com sucesso.",
+      databaseReloaded: false,
+      backupPath: null,
+      status: { ...status, state: "up_to_date" },
+    });
+    renderSection(status);
+
+    const overwrite = screen.getByRole("button", { name: /Enviar local/i });
+    await user.click(overwrite);
+    expect(settingsApi.pushCloudDatabase).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Cancelar sobrescrita" }));
+    expect(settingsApi.pushCloudDatabase).not.toHaveBeenCalled();
+
+    await user.click(overwrite);
+    await user.click(screen.getByRole("button", { name: "Confirmar sobrescrita na nuvem" }));
+    expect(settingsApi.pushCloudDatabase).toHaveBeenCalledOnce();
+    expect(settingsApi.pushCloudDatabase).toHaveBeenCalledWith(true);
+  });
 });

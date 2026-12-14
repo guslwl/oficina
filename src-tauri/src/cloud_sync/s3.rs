@@ -21,6 +21,22 @@ pub struct RemoteObjectMeta {
     pub content_length: Option<u64>,
 }
 
+pub enum PutCondition<'a> {
+    Match(&'a str),
+    CreateOnly,
+}
+
+pub enum PutResult {
+    Uploaded(RemoteObjectMeta),
+    Conflict,
+}
+
+#[derive(Default)]
+struct RequestHeaders<'a> {
+    content_type: Option<&'a str>,
+    condition: Option<(&'static str, &'a str)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct S3Credentials {
     pub endpoint_url: String,
@@ -149,7 +165,7 @@ impl S3Client {
         host: &str,
         canonical_uri: &str,
         payload_sha256: &str,
-        content_type: Option<&str>,
+        request_headers: RequestHeaders<'_>,
     ) -> AppResult<HeaderMap> {
         let now_secs = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -162,7 +178,7 @@ impl S3Client {
             host,
             canonical_uri,
             payload_sha256,
-            content_type,
+            request_headers,
             now_secs,
         )
     }
@@ -174,7 +190,7 @@ impl S3Client {
             &host,
             &canonical_uri,
             EMPTY_PAYLOAD_SHA256,
-            None,
+            RequestHeaders::default(),
         )?;
 
         let response = self
@@ -213,7 +229,7 @@ impl S3Client {
             &host,
             &canonical_uri,
             EMPTY_PAYLOAD_SHA256,
-            None,
+            RequestHeaders::default(),
         )?;
 
         let response = self
@@ -247,8 +263,33 @@ impl S3Client {
         ))
     }
 
-    pub async fn put_object(&self, bytes: Vec<u8>) -> AppResult<RemoteObjectMeta> {
+    pub async fn put_object(
+        &self,
+        bytes: Vec<u8>,
+        condition: PutCondition<'_>,
+    ) -> AppResult<PutResult> {
         let (url, host, canonical_uri) = self.build_object_url()?;
+        let quoted_etag;
+        let match_existing = matches!(condition, PutCondition::Match(_));
+        let conditional_header = match condition {
+            PutCondition::Match(etag) => {
+                // Remote metadata stores an unquoted ETag. Send exactly one strong
+                // quoted tag; an absent, weak or malformed tag must never become '*'.
+                if etag.is_empty()
+                    || !etag
+                        .bytes()
+                        .all(|byte| byte == b'!' || (b'#'..=b'~').contains(&byte))
+                {
+                    return Err(AppError::external(
+                        "CLOUD_SYNC_INVALID_ETAG",
+                        "O serviço de nuvem não informou uma versão válida. O banco não foi enviado.",
+                    ));
+                }
+                quoted_etag = format!("\"{etag}\"");
+                ("if-match", quoted_etag.as_str())
+            }
+            PutCondition::CreateOnly => ("if-none-match", "*"),
+        };
         let payload_sha256 = sha256_hex(&bytes);
         let content_len = bytes.len() as u64;
         let headers = self.sign_headers(
@@ -256,7 +297,10 @@ impl S3Client {
             &host,
             &canonical_uri,
             &payload_sha256,
-            Some("application/x-sqlite3"),
+            RequestHeaders {
+                content_type: Some("application/x-sqlite3"),
+                condition: Some(conditional_header),
+            },
         )?;
 
         let response = self
@@ -269,15 +313,28 @@ impl S3Client {
             .map_err(map_network_error)?;
 
         let status = response.status();
+        if status == reqwest::StatusCode::PRECONDITION_FAILED
+            || (match_existing && status == reqwest::StatusCode::NOT_FOUND)
+        {
+            return Ok(PutResult::Conflict);
+        }
+        if status == reqwest::StatusCode::CONFLICT {
+            // S3 can report a concurrent operation with 409. Other 409s (for
+            // example, an R2 bucket lock policy) are not version conflicts.
+            let error_body = response.text().await.map_err(map_network_error)?;
+            if error_body.contains("<Code>ConditionalRequestConflict</Code>") {
+                return Ok(PutResult::Conflict);
+            }
+        }
         if !status.is_success() {
             return Err(map_http_status_error(status, "enviar banco de dados"));
         }
 
         let etag = extract_etag(response.headers()).unwrap_or(payload_sha256);
-        Ok(RemoteObjectMeta {
+        Ok(PutResult::Uploaded(RemoteObjectMeta {
             etag,
             content_length: Some(content_len),
-        })
+        }))
     }
 
     pub async fn test_connection(&self) -> AppResult<CloudSyncTestResult> {
@@ -453,20 +510,24 @@ fn sign_s3_request_headers(
     host: &str,
     canonical_uri: &str,
     payload_sha256: &str,
-    content_type: Option<&str>,
+    request_headers: RequestHeaders<'_>,
     unix_secs: u64,
 ) -> AppResult<HeaderMap> {
     let (amz_date, date_stamp) = format_amz_timestamps(unix_secs);
 
     let mut canonical_headers = String::new();
-    let mut signed_headers_list: Vec<&str> = Vec::with_capacity(4);
+    let mut signed_headers_list: Vec<&str> = Vec::with_capacity(5);
 
-    if let Some(ct) = content_type {
+    if let Some(ct) = request_headers.content_type {
         let _ = writeln!(&mut canonical_headers, "content-type:{ct}");
         signed_headers_list.push("content-type");
     }
     let _ = writeln!(&mut canonical_headers, "host:{host}");
     signed_headers_list.push("host");
+    if let Some((name, value)) = request_headers.condition {
+        let _ = writeln!(&mut canonical_headers, "{name}:{value}");
+        signed_headers_list.push(name);
+    }
     let _ = writeln!(
         &mut canonical_headers,
         "x-amz-content-sha256:{payload_sha256}"
@@ -519,11 +580,19 @@ fn sign_s3_request_headers(
             AppError::validation("accessKeyId", "Credenciais S3 contêm caracteres inválidos.")
         })?,
     );
-    if let Some(ct) = content_type {
+    if let Some(ct) = request_headers.content_type {
         headers.insert(
             CONTENT_TYPE,
             HeaderValue::from_str(ct)
                 .map_err(|_| AppError::internal("Cabeçalho content-type inválido."))?,
+        );
+    }
+
+    if let Some((name, value)) = request_headers.condition {
+        headers.insert(
+            HeaderName::from_static(name),
+            HeaderValue::from_str(value)
+                .map_err(|_| AppError::internal("Cabeçalho condicional S3 inválido."))?,
         );
     }
 
@@ -570,7 +639,7 @@ mod tests {
             "examplebucket.s3.amazonaws.com",
             "/test.txt",
             EMPTY_PAYLOAD_SHA256,
-            None,
+            RequestHeaders::default(),
             1_369_353_600,
         )?;
 
