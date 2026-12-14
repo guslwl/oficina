@@ -1,3 +1,4 @@
+pub mod cloud_sync;
 pub mod commands;
 pub mod config;
 pub mod db;
@@ -9,11 +10,14 @@ pub mod simples_api;
 
 #[cfg(desktop)]
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use rusqlite::Connection;
 use tauri::{Emitter, Manager};
 
+use crate::cloud_sync::CloudSyncState;
 use crate::error::{AppError, AppResult};
 use crate::mcp::server::McpServerState;
 use crate::models::mcp::DataChangedEvent;
@@ -67,6 +71,72 @@ fn handle_run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
 #[cfg(not(target_os = "macos"))]
 fn handle_run_event(_: &tauri::AppHandle, _: tauri::RunEvent) {}
 
+fn spawn_background_services(
+    app_handle: tauri::AppHandle,
+    config_state: config::DatabaseConfigState,
+    mcp_state: McpServerState,
+    portal_state: PortalServerState,
+    cloud_sync_state: CloudSyncState,
+) {
+    tauri::async_runtime::spawn(async move {
+        mcp_state.start_if_enabled().await;
+        portal_state.start_if_enabled().await;
+
+        if let Some(outcome) = cloud_sync_state.auto_pull_on_startup().await {
+            let _ = app_handle.emit("oficina:cloud-sync-status", &outcome.status);
+            if outcome.database_reloaded
+                && let Ok(db_status) = config_state.status()
+            {
+                let _ = app_handle.emit("oficina:database-opened", db_status);
+            }
+        } else if let Ok(status) = cloud_sync_state.status() {
+            let _ = app_handle.emit("oficina:cloud-sync-status", &status);
+        }
+
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            if let Some(outcome) = cloud_sync_state.auto_push_if_dirty().await {
+                let _ = app_handle.emit("oficina:cloud-sync-status", &outcome.status);
+            }
+        }
+    });
+}
+
+#[cfg(desktop)]
+fn attach_close_sync_hook(app: &tauri::App, cloud_sync_state: CloudSyncState) {
+    if let Some(main_window) = app.get_webview_window("main") {
+        let closing = Arc::new(AtomicBool::new(false));
+        let window_for_close = main_window.clone();
+        main_window.on_window_event(move |event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if closing.load(Ordering::SeqCst) {
+                    return;
+                }
+                let should_push = cloud_sync_state
+                    .status()
+                    .is_ok_and(|s| s.enabled && s.configured && s.auto_push_enabled);
+                if !should_push {
+                    return;
+                }
+                closing.store(true, Ordering::SeqCst);
+                api.prevent_close();
+                let sync_task = cloud_sync_state.clone();
+                let win = window_for_close.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(8),
+                        sync_task.auto_push_if_dirty(),
+                    )
+                    .await;
+                    let _ = win.destroy();
+                });
+            }
+        });
+    }
+}
+
 #[derive(Clone)]
 pub struct DbState(Arc<Mutex<Connection>>);
 
@@ -89,7 +159,7 @@ impl DbState {
 ///
 /// Panics if the Tauri runtime fails to start (unrecoverable at this point).
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-#[allow(clippy::expect_used)]
+#[allow(clippy::expect_used, clippy::too_many_lines)]
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
@@ -127,17 +197,25 @@ pub fn run() {
                 notifier,
             );
             let portal_state = PortalServerState::new(db_state.clone(), config_state.clone());
+            let cloud_sync_state = CloudSyncState::new(db_state.clone(), config_state.clone());
 
             app.manage(db_state);
-            app.manage(config_state);
+            app.manage(config_state.clone());
             app.manage(lookup_state);
             app.manage(mcp_state.clone());
             app.manage(portal_state.clone());
+            app.manage(cloud_sync_state.clone());
 
-            tauri::async_runtime::spawn(async move {
-                mcp_state.start_if_enabled().await;
-                portal_state.start_if_enabled().await;
-            });
+            spawn_background_services(
+                app.handle().clone(),
+                config_state,
+                mcp_state,
+                portal_state,
+                cloud_sync_state.clone(),
+            );
+
+            #[cfg(desktop)]
+            attach_close_sync_hook(app, cloud_sync_state);
 
             Ok(())
         })
@@ -159,6 +237,13 @@ pub fn run() {
             commands::settings::update_mcp_settings,
             commands::settings::get_portal_server_status,
             commands::settings::update_portal_settings,
+            commands::settings::get_cloud_sync_status,
+            commands::settings::update_cloud_sync_settings,
+            commands::settings::test_cloud_sync_connection,
+            commands::settings::check_cloud_sync_status,
+            commands::settings::sync_cloud_database,
+            commands::settings::push_cloud_database,
+            commands::settings::pull_cloud_database,
             commands::clients::list_clients,
             commands::clients::get_client,
             commands::clients::create_client,

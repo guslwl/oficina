@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
+  getCloudSyncStatus,
   getIntegrationBalance,
   getMcpServerStatus,
   getPortalServerStatus,
@@ -21,6 +22,7 @@ import {
 } from "../../api/settings";
 import { AppError } from "../../types/error";
 import type {
+  CloudSyncStatus,
   McpServerStatus,
   PortalServerStatus,
   UpdateWorkshopSettingsInput,
@@ -42,11 +44,16 @@ import { Input } from "../ui/Input";
 import { Modal } from "../ui/Modal";
 import { useToast } from "../ui/Toast";
 import { AppearanceSettings } from "./AppearanceSettings";
+import { CloudSyncSettingsSection, DEFAULT_CLOUD_SYNC_STATUS } from "./CloudSyncSettingsSection";
+
+export type SettingsTab = "workshop" | "appearance" | "plates" | "mcp" | "portal" | "cloud";
 
 export interface WorkshopSettingsModalProps {
   open: boolean;
   workshopAvailable?: boolean;
   settings: WorkshopSettings;
+  initialTab?: SettingsTab;
+  onCloudSyncStatusChange?: (next: CloudSyncStatus) => void;
   onClose: () => void;
   onSaved: (updated: WorkshopSettings) => void;
 }
@@ -168,14 +175,15 @@ const SETTINGS_TABS = [
   { id: "plates", label: "Consulta de placas" },
   { id: "mcp", label: "Integração IA" },
   { id: "portal", label: "Portal externo" },
+  { id: "cloud", label: "Nuvem" },
 ] as const;
-
-type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
 
 export function WorkshopSettingsModal({
   open,
   settings,
   workshopAvailable = true,
+  initialTab = "workshop",
+  onCloudSyncStatusChange,
   onClose,
   onSaved,
 }: WorkshopSettingsModalProps) {
@@ -238,6 +246,9 @@ export function WorkshopSettingsModal({
     port: "47822",
   });
   const [copiedCloudflared, setCopiedCloudflared] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] =
+    useState<CloudSyncStatus>(DEFAULT_CLOUD_SYNC_STATUS);
+  const cloudSyncRequestIdRef = useRef(0);
   const [balanceState, setBalanceState] = useState<
     | { status: "idle" }
     | { status: "loading" }
@@ -303,7 +314,7 @@ export function WorkshopSettingsModal({
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
-      setTab("workshop");
+      setTab(initialTab);
       const snapshot = settingsToSnapshot(settings);
       setLegalName(snapshot.legalName);
       setTradeName(snapshot.tradeName);
@@ -327,6 +338,7 @@ export function WorkshopSettingsModal({
       setShowPortalPassword(false);
       setInitialPortalSnapshot({ enabled: false, port: "47822" });
       setCopiedCloudflared(false);
+      setCloudSyncStatus(DEFAULT_CLOUD_SYNC_STATUS);
       setBalanceState({ status: "idle" });
       balanceRequestIdRef.current += 1;
       setInitialBaseline(normalizeSnapshot(snapshot));
@@ -394,9 +406,26 @@ export function WorkshopSettingsModal({
         .catch(() => {
           // Keep default portal state if status cannot be read
         });
+
+      const cloudReqId = ++cloudSyncRequestIdRef.current;
+      void getCloudSyncStatus()
+        .then((loadedCloud) => {
+          if (
+            !isMountedRef.current ||
+            cloudSyncRequestIdRef.current !== cloudReqId ||
+            !loadedCloud
+          ) {
+            return;
+          }
+          setCloudSyncStatus(loadedCloud);
+          onCloudSyncStatusChange?.(loadedCloud);
+        })
+        .catch(() => {
+          // Keep default cloud sync state if status cannot be read
+        });
     }
     wasOpenRef.current = open;
-  }, [open, settings, loadBalance]);
+  }, [open, settings, loadBalance, initialTab, onCloudSyncStatusChange]);
 
   const currentNormalized = normalizeSnapshot({
     legalName,
@@ -1395,6 +1424,17 @@ export function WorkshopSettingsModal({
               </>
             );
           })()}
+        </div>
+
+        <div {...panelProps("cloud")}>
+          <CloudSyncSettingsSection
+            status={cloudSyncStatus}
+            disabled={saving}
+            onStatusChange={(next) => {
+              setCloudSyncStatus(next);
+              onCloudSyncStatusChange?.(next);
+            }}
+          />
         </div>
       </form>
     </Modal>

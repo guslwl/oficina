@@ -1,6 +1,7 @@
 import { Menu, Wrench } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { DatabaseStatus } from "../../types/database";
+import type { CloudSyncStatus } from "../../types/settings";
 import { type AppScreen, SCREEN_TITLES, Sidebar } from "./Sidebar";
 
 export interface AppLayoutProps {
@@ -17,6 +18,10 @@ export interface AppLayoutProps {
   onResetToDefaultDatabase?: () => Promise<void> | void;
   onRemoveRecentDatabase?: (path: string) => Promise<void> | void;
   onOpenDatabaseFolder?: () => Promise<void> | void;
+  cloudSyncStatus?: CloudSyncStatus | null;
+  cloudSyncBusy?: boolean;
+  onSyncCloud?: () => Promise<void> | void;
+  onOpenCloudSettings?: () => void;
   children: ReactNode;
 }
 
@@ -34,6 +39,10 @@ export function AppLayout({
   onResetToDefaultDatabase,
   onRemoveRecentDatabase,
   onOpenDatabaseFolder,
+  cloudSyncStatus = null,
+  cloudSyncBusy = false,
+  onSyncCloud,
+  onOpenCloudSettings,
   children,
 }: AppLayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -97,6 +106,10 @@ export function AppLayout({
         onResetToDefaultDatabase={onResetToDefaultDatabase}
         onRemoveRecentDatabase={onRemoveRecentDatabase}
         onOpenDatabaseFolder={onOpenDatabaseFolder}
+        cloudSyncStatus={cloudSyncStatus}
+        cloudSyncBusy={cloudSyncBusy}
+        onSyncCloud={onSyncCloud}
+        onOpenCloudSettings={onOpenCloudSettings}
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
         mobileMenuButtonRef={mobileMenuButtonRef}

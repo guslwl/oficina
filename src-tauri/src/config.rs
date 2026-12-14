@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use crate::DbState;
 use crate::db;
 use crate::error::{AppError, AppResult};
+use crate::models::cloud_sync::{
+    CloudSyncConfig, DEFAULT_CLOUD_SYNC_OBJECT_KEY, DEFAULT_CLOUD_SYNC_REGION,
+};
 use crate::models::database::{DatabaseStatus, RecentDatabaseEntry};
 use crate::models::mcp::{DEFAULT_MCP_PORT, MIN_MCP_PORT, McpConfig};
 use crate::models::normalize_optional_text;
@@ -44,6 +47,8 @@ pub struct AppConfig {
     pub mcp: McpConfig,
     #[serde(default)]
     pub portal: PortalConfig,
+    #[serde(default)]
+    pub cloud_sync: CloudSyncConfig,
 }
 
 impl Default for AppConfig {
@@ -55,6 +60,7 @@ impl Default for AppConfig {
             simples_api_key: None,
             mcp: McpConfig::default(),
             portal: PortalConfig::default(),
+            cloud_sync: CloudSyncConfig::default(),
         }
     }
 }
@@ -215,6 +221,45 @@ pub fn load_app_config(config_path: &Path) -> (AppConfig, Option<String>) {
         parsed.portal.access_password_hash = None;
         parsed.portal.access_password_salt = None;
     }
+
+    parsed.cloud_sync.endpoint_url = parsed
+        .cloud_sync
+        .endpoint_url
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
+    parsed.cloud_sync.region = {
+        let trimmed = parsed.cloud_sync.region.trim();
+        if trimmed.is_empty() {
+            DEFAULT_CLOUD_SYNC_REGION.to_string()
+        } else {
+            trimmed.to_string()
+        }
+    };
+    parsed.cloud_sync.bucket = parsed
+        .cloud_sync
+        .bucket
+        .trim()
+        .trim_matches('/')
+        .to_string();
+    parsed.cloud_sync.object_key = {
+        let trimmed = parsed.cloud_sync.object_key.trim().trim_start_matches('/');
+        if trimmed.is_empty() {
+            DEFAULT_CLOUD_SYNC_OBJECT_KEY.to_string()
+        } else {
+            trimmed.to_string()
+        }
+    };
+    parsed.cloud_sync.access_key_id = parsed.cloud_sync.access_key_id.trim().to_string();
+    parsed.cloud_sync.secret_access_key =
+        normalize_optional_text(parsed.cloud_sync.secret_access_key);
+    parsed.cloud_sync.last_synced_etag =
+        normalize_optional_text(parsed.cloud_sync.last_synced_etag);
+    parsed.cloud_sync.last_synced_sha256 =
+        normalize_optional_text(parsed.cloud_sync.last_synced_sha256);
+    parsed.cloud_sync.last_synced_at = normalize_optional_text(parsed.cloud_sync.last_synced_at);
+    parsed.cloud_sync.last_synced_db_path =
+        normalize_optional_text(parsed.cloud_sync.last_synced_db_path);
 
     (parsed, None)
 }
@@ -584,6 +629,20 @@ impl DatabaseConfigState {
         runtime.config = next_config;
         Ok(next)
     }
+
+    pub fn cloud_sync_config(&self) -> AppResult<CloudSyncConfig> {
+        let runtime = self.lock_runtime()?;
+        Ok(runtime.config.cloud_sync.clone())
+    }
+
+    pub fn set_cloud_sync_config(&self, next: CloudSyncConfig) -> AppResult<CloudSyncConfig> {
+        let mut runtime = self.lock_runtime()?;
+        let mut next_config = runtime.config.clone();
+        next_config.cloud_sync = next.clone();
+        save_app_config(&runtime.config_path, &next_config)?;
+        runtime.config = next_config;
+        Ok(next)
+    }
 }
 
 fn build_next_config(
@@ -602,6 +661,7 @@ fn build_next_config(
             simples_api_key: runtime.config.simples_api_key.clone(),
             mcp: runtime.config.mcp.clone(),
             portal: runtime.config.portal.clone(),
+            cloud_sync: runtime.config.cloud_sync.clone(),
         }
     } else {
         AppConfig {
@@ -615,6 +675,7 @@ fn build_next_config(
             simples_api_key: runtime.config.simples_api_key.clone(),
             mcp: runtime.config.mcp.clone(),
             portal: runtime.config.portal.clone(),
+            cloud_sync: runtime.config.cloud_sync.clone(),
         }
     }
 }
@@ -668,6 +729,7 @@ mod tests {
             simples_api_key: None,
             mcp: McpConfig::default(),
             portal: PortalConfig::default(),
+            cloud_sync: CloudSyncConfig::default(),
         };
         save_app_config(&config_path, &config)?;
 

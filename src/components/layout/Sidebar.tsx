@@ -1,6 +1,17 @@
-import { Car, ClipboardList, LayoutDashboard, Settings, Users, Wrench, X } from "lucide-react";
+import {
+  Car,
+  ClipboardList,
+  Cloud,
+  LayoutDashboard,
+  RefreshCw,
+  Settings,
+  Users,
+  Wrench,
+  X,
+} from "lucide-react";
 import { type RefObject, useEffect, useRef } from "react";
 import type { DatabaseStatus } from "../../types/database";
+import type { CloudSyncStatus } from "../../types/settings";
 import { DatabaseSwitcher } from "../database/DatabaseSwitcher";
 
 export type AppScreen = "dashboard" | "service_orders" | "clients" | "vehicles";
@@ -69,6 +80,10 @@ export interface SidebarProps {
   onResetToDefaultDatabase?: () => Promise<void> | void;
   onRemoveRecentDatabase?: (path: string) => Promise<void> | void;
   onOpenDatabaseFolder?: () => Promise<void> | void;
+  cloudSyncStatus?: CloudSyncStatus | null;
+  cloudSyncBusy?: boolean;
+  onSyncCloud?: () => Promise<void> | void;
+  onOpenCloudSettings?: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   mobileMenuButtonRef?: RefObject<HTMLButtonElement | null>;
@@ -88,6 +103,10 @@ export function Sidebar({
   onResetToDefaultDatabase,
   onRemoveRecentDatabase,
   onOpenDatabaseFolder,
+  cloudSyncStatus = null,
+  cloudSyncBusy = false,
+  onSyncCloud,
+  onOpenCloudSettings,
   mobileOpen,
   onCloseMobile,
   mobileMenuButtonRef,
@@ -243,6 +262,71 @@ export function Sidebar({
         </nav>
 
         <div className="space-y-1.5 border-t border-slate-800 p-3">
+          {cloudSyncStatus?.enabled && onSyncCloud ? (
+            <button
+              type="button"
+              disabled={cloudSyncBusy || cloudSyncStatus.syncing}
+              onClick={() => {
+                if (cloudSyncStatus.state === "conflict" && onOpenCloudSettings) {
+                  onOpenCloudSettings();
+                } else {
+                  void onSyncCloud();
+                }
+                if (isMobile) {
+                  onCloseMobile();
+                }
+              }}
+              title={
+                cloudSyncStatus.lastError ??
+                (cloudSyncStatus.lastSyncedAt
+                  ? `Última sincronização: ${new Date(cloudSyncStatus.lastSyncedAt).toLocaleString("pt-BR")}`
+                  : "Sincronizar banco de dados com a nuvem")
+              }
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:opacity-60 cursor-pointer"
+            >
+              {cloudSyncBusy || cloudSyncStatus.syncing ? (
+                <RefreshCw
+                  className="h-4 w-4 shrink-0 animate-spin text-blue-400"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Cloud
+                  className={`h-4 w-4 shrink-0 ${
+                    cloudSyncStatus.state === "conflict" || cloudSyncStatus.state === "error"
+                      ? "text-red-400"
+                      : cloudSyncStatus.state === "up_to_date"
+                        ? "text-emerald-400"
+                        : "text-amber-400"
+                  }`}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="min-w-0 flex-1 truncate text-slate-200">
+                {cloudSyncBusy || cloudSyncStatus.syncing
+                  ? "Sincronizando…"
+                  : cloudSyncStatus.state === "conflict"
+                    ? "Conflito na nuvem"
+                    : cloudSyncStatus.state === "error"
+                      ? "Erro na nuvem"
+                      : "Nuvem"}
+              </span>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                  cloudSyncStatus.state === "conflict" || cloudSyncStatus.state === "error"
+                    ? "bg-red-500/20 text-red-300"
+                    : cloudSyncStatus.state === "up_to_date"
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : "bg-amber-500/20 text-amber-300"
+                }`}
+              >
+                {cloudSyncStatus.state === "conflict"
+                  ? "Resolver"
+                  : cloudSyncStatus.state === "up_to_date"
+                    ? "Em dia"
+                    : "Sincronizar"}
+              </span>
+            </button>
+          ) : null}
           {databaseStatus &&
           onOpenExistingDatabase &&
           onCreateNewDatabase &&
